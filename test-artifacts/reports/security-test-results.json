@@ -1,0 +1,25 @@
+{
+  "executedAt": "2026-11-28T13:09:20.906Z",
+  "tests": [
+    {
+      "name": "Path traversal & workspace ID sanitization",
+      "status": "PASS",
+      "detail": "Blocked POSIX, Windows, URL-encoded, and null-byte traversal names"
+    },
+    {
+      "name": "MIME & magic-byte spoofing rejection",
+      "status": "PASS",
+      "detail": "Rejected PNG disguised as .md and non-%PDF- disguised as .pdf"
+    },
+    {
+      "name": "Oversized file limit (15 MB)",
+      "status": "PASS",
+      "detail": "16 MB upload cleanly rejected with HTTP 413 JSON error"
+    },
+    {
+      "name": "Input schema validation",
+      "status": "PASS",
+      "detail": "Empty question rejected with HTTP 400"
+    }
+  ]
+}

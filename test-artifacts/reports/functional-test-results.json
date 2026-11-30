@@ -1,0 +1,134 @@
+{
+  "executedAt": "2026-11-28T13:09:20.906Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "checks": [
+    {
+      "id": "A1",
+      "name": "Manual RRF k=60 math & tie-breaking",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Verified exact k=60 RRF scores (c2:0.032522, c1:0.032266, c3:0.032002)",
+      "durationMs": 0.59
+    },
+    {
+      "id": "A2",
+      "name": "Mode A local 384d ingestion, model isolation & offline retrieval",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Mode A offline retrieval returned 5 candidates via 384d projection + local-cross-feature-scorer",
+      "durationMs": 35.31
+    },
+    {
+      "id": "A3",
+      "name": "Index corruption detection & clean rebuild recovery",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Detected corrupted bm25.json (compatible=false) and recovered via rebuildWorkspaceIndex (5 chunks)",
+      "durationMs": 17.25
+    },
+    {
+      "id": "A4",
+      "name": "Manual IR metric verification (Recall@K, Hit@K, MRR, nDCG@K)",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Exact manual match: Recall@3=0.5, Recall@5=1.0, MRR=0.5, nDCG@5=0.6241",
+      "durationMs": 0.4
+    },
+    {
+      "id": "A5",
+      "name": "BM25 k1=1.5/b=0.75 & Dense vector space normalization assertions",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Unit L2 norm=1.000000; dimension mismatch rejected; BM25 matched e-4021, 4021, http/2, http, c++, auth_timeout, auth, timeout",
+      "durationMs": 1.72
+    },
+    {
+      "id": "A6",
+      "name": "Mode A mocked HTTP LLM server: SSE stages, token streaming, citation repair & numeric validation",
+      "mode": "Mode A (Local/Mocked)",
+      "status": "PASS",
+      "detail": "Mock LLM SSE (stage->stage->evidence->stage->token->stage->complete), [S99] auto-repair, and abstention verified",
+      "durationMs": 115.48
+    },
+    {
+      "id": "B1",
+      "name": "Upload all 10 valid & negative fixtures via HTTP multipart API",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "7 valid docs indexed (8p, 6p, 44p PDFs + 4 MDs); 3 negative fixtures rejected cleanly",
+      "durationMs": 13993.76
+    },
+    {
+      "id": "B2",
+      "name": "SHA-256 duplicate upload prevention & chunk provenance audit",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "Duplicate prevented; verified page provenance (pages 4,8,43,44) and Markdown pageStart=null across 62 inspected chunks",
+      "durationMs": 115.78
+    },
+    {
+      "id": "B3",
+      "name": "Chunk settings change detection & workspace index rebuild",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "Settings change set needsRebuild=true (76 -> 76 chunks on rebuild; engine=local-dense-384d-projection)",
+      "durationMs": 4446.22
+    },
+    {
+      "id": "B4",
+      "name": "4-stage Retrieval Inspector parity & timing check",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "4 stages returned (20 dense, 5 BM25, 20 RRF, 6 reranked); top hit E-4021 in 4821.81ms",
+      "durationMs": 4822.19
+    },
+    {
+      "id": "B5",
+      "name": "Live Q&A: Direct, Conflicting Policies, Prompt Injection, Abstention & Scope Filtering",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PARTIAL",
+      "detail": "Retrieval, scope filtering & graceful 429 degradation verified; live Gemini generation blocked by Free Tier 20 RPD quota (Q_DIRECT_PRESSURE:retrieval_ok_provider_limit(7812.6ms), Q_CONFLICT_SESSION:retrieval_ok_provider_limit(7796.4ms), Q_INJECTION_RESIST:retrieval_ok_provider_limit(7841.2ms), Q_ABSTAIN_WARRANTY:retrieval_ok_provider_limit(7751.83ms))",
+      "durationMs": 38950.38
+    },
+    {
+      "id": "B6",
+      "name": "SSE /api/ask/stream stage order, token deltas & AbortSignal cancellation",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PARTIAL",
+      "detail": "SSE emitted stage->evidence->complete with 3960 RPM evidence & AbortSignal cancellation (6566.54ms); token stream skipped due to external Gemini limit (Gemini streaming failed: You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-4-hydrogen, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 18h51m2.983628279s. (HTTP 429))",
+      "durationMs": 6566.54
+    },
+    {
+      "id": "B7",
+      "name": "42-question custom fixture evaluation (Configs A/B/C/D) & hybrid improvement verification",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "42q custom corpus: Dense R@10=0.9825/MRR=0.8755, BM25 R@10=1/MRR=1, Hybrid R@10=1, Hybrid+Rerank R@10=1/MRR=0.9868",
+      "durationMs": 256.32
+    },
+    {
+      "id": "B8",
+      "name": "Built-in 42-question benchmark reproducibility, history, JSON & CSV exports",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "42q benchmark identical across 2 runs (D_HYBRID_RERANK R@10=1, MRR=0.9872); JSON & CSV exports verified",
+      "durationMs": 13666.57
+    },
+    {
+      "id": "B9",
+      "name": "Dual workspace session isolation & deletion persistence integrity",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "Session workspaces strictly isolated (3 vs 1 docs); deleted 03_incident_response_runbook.md purged chunks, BM25, vectors, and raw file",
+      "durationMs": 9725.56
+    },
+    {
+      "id": "SEC1",
+      "name": "Path traversal, null-byte, Windows separator, MIME spoofing & oversized (>15MB) defense",
+      "mode": "Mode B (Real Local/Server)",
+      "status": "PASS",
+      "detail": "All 4 security boundary checks passed (traversal, MIME/magic spoofing, 413 limit, schema validation)",
+      "durationMs": 166.42
+    }
+  ]
+}

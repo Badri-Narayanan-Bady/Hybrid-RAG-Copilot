@@ -1,0 +1,127 @@
+{
+  "AQ01": [
+    "2. Safety Precautions and Flange Torque"
+  ],
+  "AQ02": [
+    "3. Mechanical Mounting and Shaft Alignment"
+  ],
+  "AQ03": [
+    "4. Hydraulic Priming and Maximum Operating Pressure"
+  ],
+  "AQ04": [
+    "7. Preventive Maintenance Schedule and Troubleshooting"
+  ],
+  "AQ05": [
+    "Enterprise Information Security Policy Manual > 1. Access Control and Authentication > 1.1 Multi-Factor Authentication (MFA)"
+  ],
+  "AQ06": [
+    "2.1 Data Encryption Requirements"
+  ],
+  "AQ07": [
+    "2.2 Retention and Audit Logging"
+  ],
+  "AQ08": [
+    "1. API Overview and Versioning",
+    "2. Token Lifecycle Endpoints"
+  ],
+  "AQ09": [
+    "4. Hydraulic Priming and Maximum Operating Pressure"
+  ],
+  "AQ10": [
+    "4. Hydraulic Priming and Maximum Operating Pressure"
+  ],
+  "AQ11": [
+    "5. Electrical Wiring and Motor Nameplate Parameters"
+  ],
+  "AQ12": [
+    "7. Preventive Maintenance Schedule and Troubleshooting"
+  ],
+  "AQ13": [
+    "3. Rate Limits and Payload Constraints"
+  ],
+  "AQ14": [
+    "1.2 Role-Based Access Control (RBAC)"
+  ],
+  "AQ15": [
+    "1. Verified Pressure Relief Calibration"
+  ],
+  "AQ16": [
+    "6. Thermal Cooldown and Purge Sequence"
+  ],
+  "AQ17": [
+    "1. API Overview and Versioning",
+    "6. Deprecation Notice"
+  ],
+  "AQ18": [
+    "1.2 Role-Based Access Control (RBAC)"
+  ],
+  "AQ19": [
+    "1.2 Gateway Authentication Timeout AUTH_TIMEOUT"
+  ],
+  "AQ20": [
+    "6. Thermal Cooldown and Purge Sequence (Continued)"
+  ],
+  "AQ21": [
+    "1.1 C++ SDK HTTP/2 Connection Error E-4021"
+  ],
+  "AQ22": [
+    "1.2 Gateway Authentication Timeout AUTH_TIMEOUT"
+  ],
+  "AQ23": [
+    "2. Six-Step Escalation and Remediation Workflow"
+  ],
+  "AQ24": [
+    "2. Six-Step Escalation and Remediation Workflow"
+  ],
+  "AQ25": [
+    "2. Token Lifecycle Endpoints"
+  ],
+  "AQ26": [
+    "4. Error Codes and Retry Semantics"
+  ],
+  "AQ27": [
+    "6. Thermal Cooldown and Purge Sequence"
+  ],
+  "AQ28": [
+    "1. GT-9000 Gas Turbine Comprehensive Operations Manual",
+    "13. Annual Calibration and Compliance Sign-Off"
+  ],
+  "AQ29": [
+    "4. Hydraulic Priming and Maximum Operating Pressure"
+  ],
+  "AQ30": [
+    "1.1 C++ SDK HTTP/2 Connection Error E-4021",
+    "2.1 Data Encryption Requirements"
+  ],
+  "AQ31": [
+    "5. Bearing Lubrication System Architecture",
+    "5. Bearing Lubrication Limits (Continued)"
+  ],
+  "AQ32": [
+    "1. GT-9000 Gas Turbine Comprehensive Operations Manual"
+  ],
+  "AQ33": [
+    "12. Emergency Overspeed Protection and Diagnostics"
+  ],
+  "AQ34": [
+    "13. Annual Calibration and Compliance Sign-Off"
+  ],
+  "AQ35": [
+    "1.3 Session Expiration Policy",
+    "1. Revised Session Expiration Mandate"
+  ],
+  "AQ36": [
+    "1.3 Session Expiration Policy",
+    "1. Revised Session Expiration Mandate"
+  ],
+  "AQ37": [
+    "1. Verified Pressure Relief Calibration"
+  ],
+  "AQ38": [
+    "2. Operator Field Appendix (Untrusted Raw Notes)"
+  ],
+  "AQ39": [],
+  "AQ40": [],
+  "AQ41": [],
+  "AQ42": []
+}

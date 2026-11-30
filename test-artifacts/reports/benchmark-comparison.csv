@@ -1,0 +1,5 @@
+configId,label,retrievalMethod,rerankingMethod,rerankerMode,questionCount,recallAt3,recallAt5,recallAt10,hitRateAt3,hitRateAt5,hitRateAt10,mrr,ndcgAt5,ndcgAt10,avgRetrievalLatencyMs,avgRerankingLatencyMs,citationValidityRate,citationCoverageRate,unsupportedClaimRate,abstentionAccuracy,faithfulnessEstimate
+A_DENSE,"Config A · Dense Vector","Cosine Vector Search","None",none,42,0.9744,0.9872,1,1,1,1,0.9573,0.9511,0.956,0.0279,0,unavailable,unavailable,unavailable,unavailable,unavailable
+B_BM25,"Config B · Sparse BM25","Okapi BM25","None",none,42,0.9872,1,1,1,1,1,0.9872,0.991,0.991,0.0276,0,unavailable,unavailable,unavailable,unavailable,unavailable
+C_HYBRID_RRF,"Config C · Hybrid RRF","Dense + BM25 (RRF k=60)","None",none,42,0.9744,1,1,1,1,1,0.9615,0.9653,0.9653,0.0476,0,unavailable,unavailable,unavailable,unavailable,unavailable
+D_HYBRID_RERANK,"Config D · Hybrid RRF + Rerank","Dense + BM25 (RRF k=60)","local-cross-feature-scorer",deterministic_heuristic,42,0.9744,1,1,1,1,1,0.9872,0.9872,0.9872,0.1412,1.4024,unavailable,unavailable,unavailable,unavailable,unavailable

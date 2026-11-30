@@ -1,0 +1,58 @@
+{
+  "dataset": "acceptance-ground-truth-42q",
+  "embeddingEngine": "local-dense-384d-projection",
+  "summaries": [
+    {
+      "configId": "A_DENSE",
+      "questionCount": 42,
+      "answerableCount": 38,
+      "recallAt3": 0.886,
+      "recallAt5": 0.9035,
+      "recallAt10": 0.9825,
+      "hitRateAt5": 0.9474,
+      "hitRateAt10": 1,
+      "mrr": 0.8755,
+      "ndcgAt10": 0.8832,
+      "avgLatencyMs": 0.3183
+    },
+    {
+      "configId": "B_BM25",
+      "questionCount": 42,
+      "answerableCount": 38,
+      "recallAt3": 0.9605,
+      "recallAt5": 0.9956,
+      "recallAt10": 1,
+      "hitRateAt5": 1,
+      "hitRateAt10": 1,
+      "mrr": 1,
+      "ndcgAt10": 0.9872,
+      "avgLatencyMs": 0.7893
+    },
+    {
+      "configId": "C_HYBRID_RRF",
+      "questionCount": 42,
+      "answerableCount": 38,
+      "recallAt3": 0.9123,
+      "recallAt5": 0.9956,
+      "recallAt10": 1,
+      "hitRateAt5": 1,
+      "hitRateAt10": 1,
+      "mrr": 0.9539,
+      "ndcgAt10": 0.947,
+      "avgLatencyMs": 0.5207
+    },
+    {
+      "configId": "D_HYBRID_RERANK",
+      "questionCount": 42,
+      "answerableCount": 38,
+      "recallAt3": 0.9737,
+      "recallAt5": 0.9956,
+      "recallAt10": 1,
+      "hitRateAt5": 1,
+      "hitRateAt10": 1,
+      "mrr": 0.9868,
+      "ndcgAt10": 0.9887,
+      "avgLatencyMs": 2.004
+    }
+  ]
+}

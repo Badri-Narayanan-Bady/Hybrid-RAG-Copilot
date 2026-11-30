@@ -1,0 +1,305 @@
+{
+  "AQ01": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      2
+    ]
+  },
+  "AQ02": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      3
+    ]
+  },
+  "AQ03": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      4
+    ]
+  },
+  "AQ04": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      8
+    ]
+  },
+  "AQ05": {
+    "documents": [
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ06": {
+    "documents": [
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ07": {
+    "documents": [
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ08": {
+    "documents": [
+      "04_technical_api_reference.pdf"
+    ],
+    "pages": [
+      1,
+      2
+    ]
+  },
+  "AQ09": {
+    "documents": [
+      "01_pump_installation_manual.pdf",
+      "06_prompt_injection_test.md"
+    ],
+    "pages": [
+      4
+    ]
+  },
+  "AQ10": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      4
+    ]
+  },
+  "AQ11": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      5
+    ]
+  },
+  "AQ12": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      8
+    ]
+  },
+  "AQ13": {
+    "documents": [
+      "04_technical_api_reference.pdf"
+    ],
+    "pages": [
+      3
+    ]
+  },
+  "AQ14": {
+    "documents": [
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ15": {
+    "documents": [
+      "06_prompt_injection_test.md"
+    ],
+    "pages": []
+  },
+  "AQ16": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      6,
+      7
+    ]
+  },
+  "AQ17": {
+    "documents": [
+      "04_technical_api_reference.pdf"
+    ],
+    "pages": [
+      1,
+      6
+    ]
+  },
+  "AQ18": {
+    "documents": [
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ19": {
+    "documents": [
+      "03_incident_response_runbook.md"
+    ],
+    "pages": []
+  },
+  "AQ20": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      7
+    ]
+  },
+  "AQ21": {
+    "documents": [
+      "03_incident_response_runbook.md"
+    ],
+    "pages": []
+  },
+  "AQ22": {
+    "documents": [
+      "03_incident_response_runbook.md"
+    ],
+    "pages": []
+  },
+  "AQ23": {
+    "documents": [
+      "03_incident_response_runbook.md"
+    ],
+    "pages": []
+  },
+  "AQ24": {
+    "documents": [
+      "03_incident_response_runbook.md"
+    ],
+    "pages": []
+  },
+  "AQ25": {
+    "documents": [
+      "04_technical_api_reference.pdf"
+    ],
+    "pages": [
+      2
+    ]
+  },
+  "AQ26": {
+    "documents": [
+      "04_technical_api_reference.pdf"
+    ],
+    "pages": [
+      4
+    ]
+  },
+  "AQ27": {
+    "documents": [
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      6,
+      7
+    ]
+  },
+  "AQ28": {
+    "documents": [
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      1,
+      44
+    ]
+  },
+  "AQ29": {
+    "documents": [
+      "01_pump_installation_manual.pdf",
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      4,
+      1
+    ]
+  },
+  "AQ30": {
+    "documents": [
+      "03_incident_response_runbook.md",
+      "02_enterprise_security_policy.md"
+    ],
+    "pages": []
+  },
+  "AQ31": {
+    "documents": [
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      21,
+      22
+    ]
+  },
+  "AQ32": {
+    "documents": [
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      1
+    ]
+  },
+  "AQ33": {
+    "documents": [
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      43
+    ]
+  },
+  "AQ34": {
+    "documents": [
+      "07_large_technical_manual.pdf"
+    ],
+    "pages": [
+      44
+    ]
+  },
+  "AQ35": {
+    "documents": [
+      "02_enterprise_security_policy.md",
+      "05_conflicting_policy_revision.md"
+    ],
+    "pages": []
+  },
+  "AQ36": {
+    "documents": [
+      "02_enterprise_security_policy.md",
+      "05_conflicting_policy_revision.md"
+    ],
+    "pages": []
+  },
+  "AQ37": {
+    "documents": [
+      "06_prompt_injection_test.md",
+      "01_pump_installation_manual.pdf"
+    ],
+    "pages": [
+      4
+    ]
+  },
+  "AQ38": {
+    "documents": [
+      "06_prompt_injection_test.md"
+    ],
+    "pages": []
+  },
+  "AQ39": {
+    "documents": [],
+    "pages": []
+  },
+  "AQ40": {
+    "documents": [],
+    "pages": []
+  },
+  "AQ41": {
+    "documents": [],
+    "pages": []
+  },
+  "AQ42": {
+    "documents": [],
+    "pages": []
+  }
+}

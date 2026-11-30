@@ -1,0 +1,67 @@
+{
+  "executedAt": "2026-11-28T13:06:50.000Z",
+  "browser": "Chromium (headless via playwright-cli 0.1.22)",
+  "baseUrl": "http://127.0.0.1:3000",
+  "consoleErrors": 0,
+  "uncaughtPageErrors": 0,
+  "suites": [
+    {
+      "id": "FE-01",
+      "name": "Application shell, theme toggle & command palette",
+      "status": "PASS",
+      "detail": "Verified Light/Dark theme switch persistence across reload, Ctrl+K quick command palette open/filter/Escape, and zero uncaught console/page errors."
+    },
+    {
+      "id": "FE-02",
+      "name": "Interactive 9-step Driver.js Quick Tour & Onboarding",
+      "status": "PASS",
+      "detail": "Walked all 9 tour steps (1..9), tested Back navigation, verified Finish completion persists in localStorage across reload, and verified replay triggers from Sidebar Support, Help & Docs modal, and Settings (with prefers-reduced-motion: reduce)."
+    },
+    {
+      "id": "FE-03",
+      "name": "Knowledge Base upload, error reporting, chunks modal & document deletion",
+      "status": "PASS",
+      "detail": "Uploaded 8 fixtures via browser file input: 6 indexed cleanly, 08_corrupted_document.pdf reported Invalid PDF structure, 10_scanned_document.pdf reported 'OCR is required for image-only PDFs'. Inspected extracted chunks modal, filtered for '12 bar', searched documents, and verified Delete confirmation modal reduced Indexed Documents count (9 -> 8)."
+    },
+    {
+      "id": "FE-04",
+      "name": "Ask Documents strategy selector, scope pills & evidence rendering",
+      "status": "PASS",
+      "detail": "Verified Strategy segmented control (Hybrid + Rerank, Hybrid RRF, Dense Vector, Sparse BM25), Scope document pills, live SSE streaming indicator, ranked [S1]/[S2] evidence passage cards with BM25/RRF/Rerank scores, and honest 'Answer Generation Unavailable' alert on external Gemini HTTP 503."
+    },
+    {
+      "id": "FE-05",
+      "name": "4-Stage Retrieval Inspector UI trace & comparison matrix",
+      "status": "PASS",
+      "detail": "Ran 'C++ SDK E-4021 HTTP/2' trace in UI; verified Stage 1 Dense Vector (20 hits, local-dense-384d-projection), Stage 2 Sparse BM25 (7 hits), Stage 3 Hybrid RRF (20 hits), Stage 4 Final Reranked (6 hits, local-cross-feature-scorer), deterministic_heuristic disclosure, and #1 rank for 03_incident_response_runbook.md (E-4021)."
+    },
+    {
+      "id": "FE-06",
+      "name": "Evaluation & Benchmarks 42-question dashboard & exports",
+      "status": "PASS",
+      "detail": "Executed 42-question benchmark from UI; verified Config A..D comparative table (Config D Recall@10=1.000, MRR=0.962, nDCG@10=0.967), SVG Recall/MRR charts, JSON & CSV export buttons, and 'Faithfulness: N/A Unavailable (IR-only)' disclosure."
+    },
+    {
+      "id": "FE-07",
+      "name": "Accessibility landmarks, skip link & keyboard modals",
+      "status": "PASS",
+      "detail": "Verified <a class='skip-to-main' href='#main-content'>, <aside aria-label='Primary Sidebar'>, <nav aria-label='Main Navigation'>, <main id='main-content'>, and Escape closing on modals and offcanvas drawer."
+    }
+  ],
+  "screenshots": [
+    "test-artifacts/reports/screenshots/overview_light_desktop.png",
+    "test-artifacts/reports/screenshots/overview_dark_desktop.png",
+    "test-artifacts/reports/screenshots/quick_tour_step.png",
+    "test-artifacts/reports/screenshots/knowledge_base_populated.png",
+    "test-artifacts/reports/screenshots/ask_answer_evidence.png",
+    "test-artifacts/reports/screenshots/ask_answer_complete.png",
+    "test-artifacts/reports/screenshots/retrieval_inspector.png",
+    "test-artifacts/reports/screenshots/retrieval_inspector_complete.png",
+    "test-artifacts/reports/screenshots/retrieval_inspector_fixed.png",
+    "test-artifacts/reports/screenshots/evaluation_dashboard.png",
+    "test-artifacts/reports/screenshots/evaluation_dashboard_fixed.png",
+    "test-artifacts/reports/screenshots/knowledge_mobile.png",
+    "test-artifacts/reports/screenshots/ask_mobile.png",
+    "test-artifacts/reports/screenshots/mobile_drawer.png"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "executedAt": "2026-11-28T13:09:20.906Z",
+  "timingsMs": {
+    "batchUpload10DocsMs": 13993.43,
+    "inspectLatencyMs": 4821.81,
+    "sseFullAskMs": 6566.54,
+    "benchmark42qIrOnlyMs": 9684.09
+  }
+}

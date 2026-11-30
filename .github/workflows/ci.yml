@@ -1,0 +1,62 @@
+name: Hybrid RAG Copilot CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & lint
+        run: npm run lint
+
+      - name: Run unit & integration test suite
+        run: npm test
+        env:
+          LOCAL_MODELS_DISABLED: "true"
+
+      - name: Secret pattern scan
+        run: |
+          if grep -rnE "(AIza[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{16,})" src server server.ts .env.example; then
+            echo "Potential hardcoded credential detected!"
+            exit 1
+          fi
+
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high || true
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Smoke test production Express server & graceful shutdown
+        run: |
+          PORT=3100 NODE_ENV=production LOCAL_MODELS_DISABLED=true npx tsx server.ts &
+          SERVER_PID=$!
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3100/api/health/live > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3100/api/health/ready
+          kill -SIGTERM "$SERVER_PID"
+          wait "$SERVER_PID"
+
+      - name: Build container image
+        run: docker build -t hybrid-rag-copilot:ci .

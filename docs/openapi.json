@@ -1,0 +1,95 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hybrid RAG Copilot API",
+    "version": "2.0.0",
+    "description": "Production API for Hybrid RAG Copilot — document ingestion, model-isolated dense + BM25 indexing, RRF (k=60) fusion, neural cross-encoder reranking, grounded SSE generation, atomic claim faithfulness evaluation, workspace backups, and reproducible benchmarks."
+  },
+  "servers": [
+    { "url": "http://127.0.0.1:3000", "description": "Local / Container Runtime" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "HMAC-v1" },
+      "workspaceHeader": { "type": "apiKey", "in": "header", "name": "x-workspace-id" },
+      "workspaceTokenHeader": { "type": "apiKey", "in": "header", "name": "x-workspace-token" }
+    }
+  },
+  "paths": {
+    "/api/health/live": {
+      "get": { "summary": "Liveness probe", "responses": { "200": { "description": "Server alive" }, "503": { "description": "Shutting down" } } }
+    },
+    "/api/health/ready": {
+      "get": { "summary": "Readiness probe (storage writability, local ONNX models, provider availability)", "responses": { "200": { "description": "Ready" }, "503": { "description": "Not ready" } } }
+    },
+    "/api/health/providers": {
+      "get": { "summary": "Live provider diagnostics & OCR policy", "responses": { "200": { "description": "Provider status object" } } }
+    },
+    "/api/metrics": {
+      "get": { "summary": "Operational metrics & latency percentiles (p50/p95)", "responses": { "200": { "description": "Metrics snapshot" }, "401": { "description": "Auth required" } } }
+    },
+    "/api/auth/status": {
+      "get": { "summary": "Current authentication mode and session status", "responses": { "200": { "description": "Auth status" } } }
+    },
+    "/api/auth/setup": {
+      "post": { "summary": "Register account (first account becomes admin)", "responses": { "201": { "description": "Account created" }, "400": { "description": "Invalid input" }, "409": { "description": "Username exists" } } }
+    },
+    "/api/auth/login": {
+      "post": { "summary": "Authenticate with username and password (scrypt)", "responses": { "200": { "description": "Session token issued" }, "401": { "description": "Invalid credentials" } } }
+    },
+    "/api/auth/logout": {
+      "post": { "summary": "Revoke active session token JTI", "responses": { "200": { "description": "Token revoked" }, "401": { "description": "Invalid token" } } }
+    },
+    "/api/auth/rotate": {
+      "post": { "summary": "Increment user tokenVersion and issue fresh token", "responses": { "200": { "description": "Rotated token" }, "401": { "description": "Unauthorized" } } }
+    },
+    "/api/workspace/bootstrap": {
+      "get": { "summary": "Initialize or load workspace manifest, settings, benchmarks, and capability token", "responses": { "200": { "description": "Workspace bootstrap payload" } } }
+    },
+    "/api/documents/sample": {
+      "post": { "summary": "Load built-in 3-document engineering & policy corpus", "responses": { "200": { "description": "Ingest outcomes & updated documents" } } }
+    },
+    "/api/documents/upload": {
+      "post": { "summary": "Upload up to 10 PDF/Markdown files (max 15 MB each)", "responses": { "200": { "description": "Ingest outcomes" }, "400": { "description": "Validation failure" }, "413": { "description": "File too large" } } }
+    },
+    "/api/documents/{documentId}/chunks": {
+      "get": { "summary": "Inspect parsed chunks for a document", "responses": { "200": { "description": "Document & chunks" }, "404": { "description": "Not found" } } }
+    },
+    "/api/documents/{documentId}/reindex": {
+      "post": { "summary": "Re-chunk and re-index a single document", "responses": { "200": { "description": "Updated document list" } } }
+    },
+    "/api/documents/{documentId}": {
+      "delete": { "summary": "Delete document and purge its chunks & vectors", "responses": { "200": { "description": "Remaining documents" } } }
+    },
+    "/api/index/rebuild": {
+      "post": { "summary": "Full workspace index rebuild under active embedding engine", "responses": { "200": { "description": "Rebuild summary" } } }
+    },
+    "/api/ask": {
+      "post": { "summary": "Synchronous hybrid RAG Q&A with deterministic citation validation", "responses": { "200": { "description": "AskResponse payload (includes preserved evidence on generation outage)" }, "429": { "description": "Rate limited" } } }
+    },
+    "/api/ask/stream": {
+      "post": { "summary": "Server-Sent Events streaming RAG Q&A (supports client abort cancellation)", "responses": { "200": { "description": "SSE event stream" }, "429": { "description": "Rate limited" } } }
+    },
+    "/api/evaluate/faithfulness": {
+      "post": { "summary": "Run atomic claim-level semantic faithfulness evaluation against cited sources", "responses": { "200": { "description": "SemanticFaithfulnessResult" } } }
+    },
+    "/api/inspect": {
+      "post": { "summary": "Run 4-stage retrieval inspection (Dense, BM25, RRF, Rerank)", "responses": { "200": { "description": "InspectionResponse" } } }
+    },
+    "/api/benchmarks/run": {
+      "post": { "summary": "Execute 4-configuration comparative IR/RAG benchmark (standard 42Q or expanded 100Q)", "responses": { "200": { "description": "BenchmarkReport" } } }
+    },
+    "/api/benchmarks/export": {
+      "get": { "summary": "Download benchmark report in JSON or CSV", "responses": { "200": { "description": "Attachment file" }, "404": { "description": "No report found" } } }
+    },
+    "/api/settings": {
+      "put": { "summary": "Update workspace chunking & retrieval parameters", "responses": { "200": { "description": "Updated AppSettings & index health" } } }
+    },
+    "/api/workspaces/backup": {
+      "post": { "summary": "Export SHA-256 verified secret-free workspace backup JSON bundle", "responses": { "200": { "description": "WorkspaceBackupBundle JSON" } } }
+    },
+    "/api/workspaces/restore": {
+      "post": { "summary": "Restore workspace from verified backup bundle (admin/owner required)", "responses": { "200": { "description": "Restore summary" }, "400": { "description": "Integrity mismatch or invalid bundle" } } }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "executedAt": "2026-11-28T13:06:50.000Z",
+  "viewportsTested": [
+    "1440x900",
+    "1280x800",
+    "1024x768",
+    "768x1024",
+    "430x932",
+    "390x844",
+    "360x800"
+  ],
+  "viewsVerifiedPerViewport": [
+    "Overview",
+    "Knowledge Base",
+    "Ask Documents",
+    "Retrieval Inspector",
+    "Evaluation & Benchmarks",
+    "Settings"
+  ],
+  "totalViewportRouteChecks": 42,
+  "horizontalOverflowCount": 0,
+  "consoleErrors": 0,
+  "mobileDrawerTestedAt": "390x844",
+  "mobileDrawerPass": true,
+  "mobileScreenshots": [
+    "test-artifacts/reports/screenshots/knowledge_mobile.png",
+    "test-artifacts/reports/screenshots/ask_mobile.png",
+    "test-artifacts/reports/screenshots/mobile_drawer.png"
+  ]
+}

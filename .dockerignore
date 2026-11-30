@@ -1,0 +1,12 @@
+node_modules
+dist
+storage/workspaces/*
+!storage/workspaces/.gitkeep
+test-artifacts/reports/*
+.playwright-cli
+.env
+.env.local
+*.log
+.git
+.github
+coverage

@@ -1,0 +1,191 @@
+[
+  {
+    "id": "HO01",
+    "category": "direct",
+    "question": "Which executive office owns the Enterprise Information Security Policy Manual?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "02_enterprise_security_policy.md",
+        "anchorSubstring": "Chief Information Security Officer (CISO)"
+      }
+    ]
+  },
+  {
+    "id": "HO02",
+    "category": "direct",
+    "question": "What storage architecture must archive tamper-evident security audit logs?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "02_enterprise_security_policy.md",
+        "anchorSubstring": "WORM immutable storage"
+      }
+    ]
+  },
+  {
+    "id": "HO03",
+    "category": "technical_identifier",
+    "question": "In Step 2 of incident triage, which two correlation IDs should be filtered from ingress proxy logs?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "E-4021"
+      }
+    ]
+  },
+  {
+    "id": "HO04",
+    "category": "technical_identifier",
+    "question": "Which certificate extension absence causes C++ client SDK HTTP/2 connection failures?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "extendedKeyUsage=clientAuth"
+      }
+    ]
+  },
+  {
+    "id": "HO05",
+    "category": "semantic",
+    "question": "What keeps wireless diagnostic nodes on 802.11ax from experiencing packet retransmission stalls?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "-67 dBm"
+      }
+    ]
+  },
+  {
+    "id": "HO06",
+    "category": "semantic",
+    "question": "How do identity gateways prevent client keep-alive heartbeats from bypassing idle session expiry?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "05_conflicting_policy_revision.md",
+        "anchorSubstring": "client keep-alive heartbeats"
+      }
+    ]
+  },
+  {
+    "id": "HO07",
+    "category": "numerical_table",
+    "question": "How fast must operators respond in PagerDuty and which Slack channel is opened?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "#inc-triage"
+      }
+    ]
+  },
+  {
+    "id": "HO08",
+    "category": "numerical_table",
+    "question": "What error-rate threshold triggers draining degraded edge replicas from the load balancer?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "2.5%"
+      }
+    ]
+  },
+  {
+    "id": "HO09",
+    "category": "conflicting_passages",
+    "question": "Which section of the January 2026 security manual is explicitly superseded by the July 1, 2026 addendum?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "05_conflicting_policy_revision.md",
+        "anchorSubstring": "Supersedes: Section 1.3"
+      },
+      {
+        "documentName": "02_enterprise_security_policy.md",
+        "anchorSubstring": "20 minutes"
+      }
+    ]
+  },
+  {
+    "id": "HO10",
+    "category": "numerical_table",
+    "question": "Can a Viewer role export audits or modify workspace settings?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "02_enterprise_security_policy.md",
+        "anchorSubstring": "Viewer"
+      }
+    ]
+  },
+  {
+    "id": "HO11",
+    "category": "direct",
+    "question": "What must be published within 48 hours after service restoration following an incident?",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "03_incident_response_runbook.md",
+        "anchorSubstring": "blameless post-incident review"
+      }
+    ]
+  },
+  {
+    "id": "HO12",
+    "category": "multi_section",
+    "question": "Combine the PX-450 shaft alignment angular limit on page 3 with the flange bolt tightening pattern on page 2.",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "01_pump_installation_manual.pdf",
+        "anchorSubstring": "48 Nm"
+      },
+      {
+        "documentName": "01_pump_installation_manual.pdf",
+        "anchorSubstring": "0.03"
+      }
+    ]
+  },
+  {
+    "id": "HO13",
+    "category": "multi_section",
+    "question": "Combine the Control Plane API token rotation cadence with its webhook signing algorithm.",
+    "expectedAbstention": false,
+    "groundTruthAnchors": [
+      {
+        "documentName": "04_technical_api_reference.pdf",
+        "anchorSubstring": "45 days"
+      },
+      {
+        "documentName": "04_technical_api_reference.pdf",
+        "anchorSubstring": "HMAC-SHA256"
+      }
+    ]
+  },
+  {
+    "id": "HO14",
+    "category": "insufficient_evidence",
+    "question": "What is the Azure Key Vault tenant UUID configured for production HSM backups?",
+    "expectedAbstention": true,
+    "groundTruthAnchors": []
+  },
+  {
+    "id": "HO15",
+    "category": "insufficient_evidence",
+    "question": "Which PostgreSQL minor version is mandated for billing analytics replicas?",
+    "expectedAbstention": true,
+    "groundTruthAnchors": []
+  },
+  {
+    "id": "HO16",
+    "category": "insufficient_evidence",
+    "question": "What is the rotor blade metallurgical alloy composition ratio in the GT-9000?",
+    "expectedAbstention": true,
+    "groundTruthAnchors": []
+  }
+]

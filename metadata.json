@@ -1,0 +1,6 @@
+{
+  "name": "Hybrid RAG Copilot",
+  "description": "Enterprise document intelligence workspace with dense vector retrieval, sparse BM25, Reciprocal Rank Fusion, cross-encoder reranking, citation validation, and reproducible RAG evaluation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
