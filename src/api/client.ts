@@ -14,6 +14,7 @@ import {
   StorageHealthDiagnostics,
   WorkspaceLifecycleState,
 } from '../rag/types';
+import { resolveApiUrl } from './urlResolver';
 
 const WORKSPACE_STORAGE_KEY = 'hybrid_rag_workspace_id';
 const AUTH_TOKEN_KEY = 'hybrid_rag_auth_token';
@@ -277,7 +278,9 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
 
   if (!res.ok) {
     const errMsg =
-      (typeof data.error === 'string' && data.error) || `Request failed with HTTP ${res.status}`;
+      (typeof data.error === 'string' && data.error) ||
+      (typeof data.message === 'string' && data.message) ||
+      `Request failed with HTTP ${res.status}`;
     const code = typeof data.code === 'string' ? data.code : undefined;
     const errReqId = typeof data.requestId === 'string' ? data.requestId : requestId;
 
@@ -293,6 +296,9 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
     ) {
       category = 'capability_stale';
       retryable = true;
+    } else if (res.status === 404) {
+      category = 'config_error';
+      retryable = false;
     } else if (res.status === 503 && code === 'STORAGE_UNAVAILABLE') {
       category = 'storage_unavailable';
       retryable = true;
@@ -334,7 +340,7 @@ async function performFetch(url: string, options: RequestInit, headers: Headers)
 }
 
 async function apiFetch<T>(
-  url: string,
+  endpointPath: string,
   options: RequestInit = {},
   allowCapRecovery = true
 ): Promise<T> {
@@ -345,7 +351,12 @@ async function apiFetch<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await performFetch(url, options, headers);
+  const targetUrl = resolveApiUrl(
+    endpointPath,
+    import.meta.env?.VITE_API_BASE_URL,
+    { isProduction: Boolean(import.meta.env?.PROD) }
+  );
+  const res = await performFetch(targetUrl, options, headers);
   try {
     return await parseApiResponse<T>(res);
   } catch (err) {
@@ -358,10 +369,10 @@ async function apiFetch<T>(
       !getAuthToken()
     ) {
       clearWorkspaceCapToken(wsId);
-      if (!url.startsWith('/api/workspace/bootstrap')) {
+      if (!endpointPath.startsWith('/api/workspace/bootstrap')) {
         await ragApi.bootstrap();
       }
-      return apiFetch<T>(url, options, false);
+      return apiFetch<T>(endpointPath, options, false);
     }
     throw err;
   }
@@ -538,8 +549,13 @@ export const ragApi = {
     const wsId = getOrCreateWorkspaceId();
     const hadCapToken = Boolean(getWorkspaceCapToken(wsId));
     const headers = buildAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await performFetch(
+    const streamUrl = resolveApiUrl(
       '/api/ask/stream',
+      import.meta.env?.VITE_API_BASE_URL,
+      { isProduction: Boolean(import.meta.env?.PROD) }
+    );
+    const res = await performFetch(
+      streamUrl,
       {
         method: 'POST',
         body: JSON.stringify({
@@ -685,6 +701,10 @@ export const ragApi = {
     const capToken = getWorkspaceCapToken(wsId);
     const tokenQuery = bearer ? `&token=${encodeURIComponent(bearer)}` : '';
     const capQuery = capToken ? `&workspaceToken=${encodeURIComponent(capToken)}` : '';
-    return `/api/benchmarks/export?format=${format}&workspaceId=${encodeURIComponent(wsId)}${reportQuery}${tokenQuery}${capQuery}`;
+    return resolveApiUrl(
+      `/api/benchmarks/export?format=${format}&workspaceId=${encodeURIComponent(wsId)}${reportQuery}${tokenQuery}${capQuery}`,
+      import.meta.env?.VITE_API_BASE_URL,
+      { isProduction: Boolean(import.meta.env?.PROD) }
+    );
   },
 };

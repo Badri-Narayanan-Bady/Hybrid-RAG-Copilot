@@ -10,8 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/rag/rag.test.ts server/pipeline.test.ts",
-    "test:acceptance": "tsx test-artifacts/scripts/run-acceptance-tests.ts"
+    "test": "tsx --test src/rag/rag.test.ts server/pipeline.test.ts server/deployment.test.ts",
+    "test:acceptance": "tsx test-artifacts/scripts/run-acceptance-tests.ts",
+    "smoke:deploy": "tsx test-artifacts/scripts/smoke-deploy.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

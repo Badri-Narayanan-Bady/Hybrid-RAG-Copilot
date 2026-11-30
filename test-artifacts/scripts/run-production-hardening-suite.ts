@@ -329,7 +329,7 @@ async function main() {
       });
       await new Promise<void>((resolve) => mockOllamaSrv!.listen(3102, '127.0.0.1', () => resolve()));
 
-      ollamaAppProc = spawn('node', ['--import', 'tsx', 'server.ts'], {
+      ollamaAppProc = spawn('node', ['server.ts'], {
         cwd: process.cwd(),
         env: {
           ...process.env,
@@ -811,7 +811,7 @@ async function main() {
 
     // Launch isolated AUTH_REQUIRED=true server on port 3101 for end-to-end HTTP multi-user IDOR & rate-limit test
     fs.mkdirSync(authTmpRoot, { recursive: true });
-    const authServerProc = spawn('npx', ['tsx', 'server.ts'], {
+    const authServerProc = spawn('node', ['server.ts'], {
       cwd: process.cwd(),
       env: {
         ...process.env,

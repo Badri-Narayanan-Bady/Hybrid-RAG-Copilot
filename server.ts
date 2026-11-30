@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import multer from 'multer';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import {
   authenticateUser,
@@ -159,8 +160,11 @@ function requireWorkspaceAccess(action: 'read' | 'write' | 'delete' | 'admin') {
     if (!decision.allowed) {
       if (decision.statusCode === 503) {
         incrementMetric('workspaceInitsFailed');
+        const msg = decision.reason || 'Workspace storage is temporarily unavailable.';
         res.status(503).json({
-          error: decision.reason || 'Workspace storage is temporarily unavailable.',
+          success: false,
+          error: msg,
+          message: msg,
           code: 'STORAGE_UNAVAILABLE',
           requestId: req.requestId,
         });
@@ -173,8 +177,11 @@ function requireWorkspaceAccess(action: 'read' | 'write' | 'delete' | 'admin') {
           : decision.reason?.includes('capability token')
             ? 'STALE_WORKSPACE_TOKEN'
             : 'ACCESS_DENIED';
+      const msg = decision.reason || 'Access denied.';
       res.status(decision.statusCode).json({
-        error: decision.reason || 'Access denied.',
+        success: false,
+        error: msg,
+        message: msg,
         code,
         requestId: req.requestId,
       });
@@ -255,7 +262,7 @@ const FaithfulnessEvalSchema = z.object({
   expectedAbstention: z.boolean().nullable().optional(),
 });
 
-async function startServer() {
+export async function createApp(options?: { forceProductionStatic?: boolean }) {
   const storageHealth = verifyStorageHealth();
   if (!storageHealth.writable) {
     emitStructuredLog({
@@ -346,9 +353,14 @@ async function startServer() {
     }
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const allowedConnectOrigins = (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(' ');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ws: wss:;"
+      `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'${allowedConnectOrigins ? ` ${allowedConnectOrigins}` : ''} ws: wss:;`
     );
     if (req.secure || req.header('x-forwarded-proto') === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -395,8 +407,11 @@ async function startServer() {
     const isAllowedOrigin = !origin || isSameOrigin || allowedEnv.includes(origin);
 
     if (!isAllowedOrigin) {
+      const msg = `Cross-origin request blocked by CORS/CSRF policy (${origin}).`;
       res.status(403).json({
-        error: `Cross-origin request blocked by CORS/CSRF policy (${origin}).`,
+        success: false,
+        error: msg,
+        message: msg,
         code: 'ORIGIN_BLOCKED',
         requestId: req.requestId,
       });
@@ -410,6 +425,7 @@ async function startServer() {
         'Access-Control-Allow-Headers',
         'Content-Type, Authorization, x-workspace-id, x-workspace-token, x-request-id'
       );
+      res.setHeader('Access-Control-Expose-Headers', 'x-request-id');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     }
 
@@ -862,6 +878,12 @@ async function startServer() {
         res.write(`data: ${JSON.stringify(payload)}\n\n`);
       };
 
+      const heartbeatTimer = setInterval(() => {
+        if (!closed) {
+          res.write(': keepalive\n\n');
+        }
+      }, 15_000);
+
       try {
         await streamAskDocuments({
           workspaceId,
@@ -876,6 +898,7 @@ async function startServer() {
         const message = err instanceof Error ? err.message : 'Streaming failed.';
         writeEvent({ type: 'error', message });
       } finally {
+        clearInterval(heartbeatTimer);
         activeStreamControllers.delete(controller);
         if (!closed) {
           res.end();
@@ -1119,8 +1142,11 @@ async function startServer() {
 
   // JSON 404 for unknown /api/* routes (must precede SPA fallback)
   app.use('/api', (req: AuthenticatedRequest, res: Response) => {
+    const msg = `API route not found: ${req.method} ${req.originalUrl}`;
     res.status(404).json({
-      error: `API route not found: ${req.method} ${req.originalUrl}`,
+      success: false,
+      error: msg,
+      message: msg,
       code: 'NOT_FOUND',
       requestId: req.requestId,
     });
@@ -1150,17 +1176,27 @@ async function startServer() {
       errorCategory: code,
       detail: rawMsg,
     });
-    res.status(status).json({ error: message, code, requestId: req.requestId });
+    res.status(status).json({
+      success: false,
+      error: message,
+      message,
+      code,
+      requestId: req.requestId,
+    });
   });
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const isNpmStart = process.env.npm_lifecycle_event === 'start';
   const isDevExplicit =
+    !options?.forceProductionStatic &&
     !isNpmStart &&
     (process.env.NODE_ENV === 'development' || process.argv.includes('--dev'));
   const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
   const isProd =
-    process.env.NODE_ENV === 'production' || isNpmStart || (!isDevExplicit && hasBuiltDist);
+    Boolean(options?.forceProductionStatic) ||
+    process.env.NODE_ENV === 'production' ||
+    isNpmStart ||
+    (!isDevExplicit && hasBuiltDist);
 
   if (isProd && hasBuiltDist) {
     app.use(express.static(distDir));
@@ -1190,6 +1226,18 @@ async function startServer() {
     });
   }
 
+  return {
+    app,
+    activeStreamControllers,
+    setShuttingDown: (val: boolean) => {
+      isShuttingDown = val;
+    },
+  };
+}
+
+export async function startServer() {
+  const { app, activeStreamControllers, setShuttingDown } = await createApp();
+
   const server: http.Server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Hybrid RAG Copilot server listening on http://0.0.0.0:${PORT}`);
     // Non-blocking warmup for local ONNX models when enabled
@@ -1198,9 +1246,11 @@ async function startServer() {
     }
   });
 
+  let shuttingDownStarted = false;
   const gracefulShutdown = async (signalName: string) => {
-    if (isShuttingDown) return;
-    isShuttingDown = true;
+    if (shuttingDownStarted) return;
+    shuttingDownStarted = true;
+    setShuttingDown(true);
     emitStructuredLog({
       severity: 'INFO',
       operation: 'graceful_shutdown_start',
@@ -1231,9 +1281,23 @@ async function startServer() {
 
   process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
   process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
+  return server;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Hybrid RAG Copilot server:', err);
-  process.exit(1);
-});
+const isEntrypoint = (() => {
+  try {
+    return Boolean(
+      process.argv[1] &&
+        path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntrypoint && process.env.SKIP_SERVER_LISTEN !== 'true') {
+  startServer().catch((err) => {
+    console.error('Failed to start Hybrid RAG Copilot server:', err);
+    process.exit(1);
+  });
+}
