@@ -1,6 +1,6 @@
-import { BM25SearchHit } from './bm25';
-import { ChunkMetadata, RetrievalCandidate } from './types';
-import { VectorSearchHit } from './vectorStore';
+import type { BM25SearchHit } from './bm25.ts';
+import type { ChunkMetadata, RetrievalCandidate } from './types.ts';
+import type { VectorSearchHit } from './vectorStore.ts';
 
 /**
  * Reciprocal Rank Fusion (RRF):

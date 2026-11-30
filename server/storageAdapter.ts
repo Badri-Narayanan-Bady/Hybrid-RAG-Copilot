@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { StorageHealthDiagnostics } from '../src/rag/types';
+import type { StorageHealthDiagnostics } from '../src/rag/types.ts';
 
 export interface WorkspaceStorageAdapter {
   readonly adapterName: string;

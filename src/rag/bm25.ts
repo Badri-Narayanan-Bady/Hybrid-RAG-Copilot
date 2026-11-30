@@ -1,5 +1,5 @@
-import { tokenizeTechnicalText } from './tokenizer';
-import { ChunkMetadata } from './types';
+import { tokenizeTechnicalText } from './tokenizer.ts';
+import type { ChunkMetadata } from './types.ts';
 
 export interface BM25SerializedIndex {
   k1: number;

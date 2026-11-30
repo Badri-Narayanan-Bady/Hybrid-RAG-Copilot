@@ -1,21 +1,21 @@
 import crypto from 'crypto';
-import { BM25Index, BM25SearchHit } from '../src/rag/bm25';
-import { chunkParsedBlocks } from '../src/rag/chunker';
+import { BM25Index, type BM25SearchHit } from '../src/rag/bm25.ts';
+import { chunkParsedBlocks } from '../src/rag/chunker.ts';
 import {
   ABSTENTION_MESSAGE,
   validateAnswerCitations,
-} from '../src/rag/citationValidator';
+} from '../src/rag/citationValidator.ts';
 import {
   averageNumbers,
   computeHitRateAtK,
   computeMRR,
   computeNDCGAtK,
   computeRecallAtK,
-} from '../src/rag/evaluationMetrics';
-import { parseMarkdownDocument } from '../src/rag/markdownParser';
-import { reciprocalRankFusion } from '../src/rag/rrf';
-import { tokenizeTechnicalText } from '../src/rag/tokenizer';
-import {
+} from '../src/rag/evaluationMetrics.ts';
+import { parseMarkdownDocument } from '../src/rag/markdownParser.ts';
+import { reciprocalRankFusion } from '../src/rag/rrf.ts';
+import { tokenizeTechnicalText } from '../src/rag/tokenizer.ts';
+import type {
   AppSettings,
   AskResponse,
   BenchmarkConfigId,
@@ -31,8 +31,8 @@ import {
   RerankerDescriptor,
   RetrievalCandidate,
   RetrievalMode,
-} from '../src/rag/types';
-import { DenseVectorStore, VectorSearchHit } from '../src/rag/vectorStore';
+} from '../src/rag/types.ts';
+import { DenseVectorStore, type VectorSearchHit } from '../src/rag/vectorStore.ts';
 import {
   buildRerankerDescriptor,
   detectProviderStatus,
@@ -40,28 +40,29 @@ import {
   evaluateFaithfulnessWithJudge,
   generateGroundedAnswerWithProvider,
   GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED,
-  ProviderDetection,
+  type ProviderDetection,
   rerankWithProvider,
   streamGroundedAnswerWithProvider,
-} from './llmProvider';
-import { incrementMetric, recordQueryLatencies } from './observability';
-import { parsePdfBuffer } from './pdfParser';
-import { EXPANDED_100_EVALUATION_DATASET } from './expandedEvalData';
+} from './llmProvider.ts';
+import { incrementMetric, recordQueryLatencies } from './observability.ts';
+import { parsePdfBuffer } from './pdfParser.ts';
+import { EXPANDED_100_EVALUATION_DATASET } from './expandedEvalData.ts';
 import {
   generateSampleCommissioningPdf,
   SAMPLE_EVALUATION_DATASET,
   SAMPLE_NETWORK_MANUAL_MD,
   SAMPLE_SECURITY_POLICY_MD,
-} from './sampleData';
+} from './sampleData.ts';
 import {
   appendWorkspaceActivity,
   clearIncompatibleVectorIndexes,
   deleteRawDocumentBytes,
   getStorageDiagnostics,
   INDEX_SCHEMA_VERSION,
-  LoadedWorkspace,
+  type LoadedWorkspace,
   loadModelIsolatedVectorStore,
   loadWorkspace,
+  NotFoundError,
   readRawDocumentBytes,
   sanitizeUploadFilename,
   saveBenchmarkReport,
@@ -70,7 +71,7 @@ import {
   saveWorkspace,
   sha256Buffer,
   withWorkspaceLock,
-} from './workspaceStore';
+} from './workspaceStore.ts';
 
 export interface IngestFileInput {
   filename: string;
@@ -716,7 +717,7 @@ export async function reindexSingleDocument(
   const preCheck = loadWorkspace(workspaceId);
   const doc = preCheck.manifest.documents.find((d) => d.documentId === documentId);
   if (!doc) {
-    throw new Error('Document not found.');
+    throw new NotFoundError('Document not found.');
   }
   const raw = readRawDocumentBytes(preCheck, doc.documentId, doc.documentType);
   if (!raw) {
@@ -747,7 +748,7 @@ export function getDocumentChunks(
   const ws = loadWorkspace(workspaceId);
   const document = ws.manifest.documents.find((d) => d.documentId === documentId);
   if (!document) {
-    throw new Error('Document not found in workspace.');
+    throw new NotFoundError('Document not found in workspace.');
   }
   const chunks = ws.chunks
     .filter((c) => c.documentId === documentId)

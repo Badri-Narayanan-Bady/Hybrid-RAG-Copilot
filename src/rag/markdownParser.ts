@@ -1,4 +1,4 @@
-import { ParsedBlock, ParsedDocumentResult } from './types';
+import type { ParsedBlock, ParsedDocumentResult } from './types.ts';
 
 interface HeadingFrame {
   level: number;

@@ -2,22 +2,22 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   ABSTENTION_MESSAGE,
   sanitizeEvidencePassage,
-} from '../src/rag/citationValidator';
+} from '../src/rag/citationValidator.ts';
 import {
   buildUnavailableFaithfulnessResult,
   computeFaithfulnessMetricsFromJudge,
-  RawJudgeOutput,
-} from '../src/rag/faithfulnessEvaluator';
-import { computeDeterministicCrossScore } from '../src/rag/reranker';
-import {
+  type RawJudgeOutput,
+} from '../src/rag/faithfulnessEvaluator.ts';
+import { computeDeterministicCrossScore } from '../src/rag/reranker.ts';
+import type {
   EvidenceSource,
   ProviderDiagnosticInfo,
   ProviderHealthState,
   RerankerDescriptor,
   RetrievalCandidate,
   SemanticFaithfulnessResult,
-} from '../src/rag/types';
-import { computeLocalDenseEmbedding } from '../src/rag/vectorStore';
+} from '../src/rag/types.ts';
+import { computeLocalDenseEmbedding } from '../src/rag/vectorStore.ts';
 import {
   embedTextsWithLocalMiniLM,
   getLocalCrossEncoderModelId,
@@ -25,17 +25,17 @@ import {
   isLocalModelsDisabled,
   LOCAL_EMBED_ENGINE_KEY,
   scorePairsWithLocalCrossEncoder,
-} from './localModels';
+} from './localModels.ts';
 import {
   classifyProviderError,
   getProviderRuntimeRecord,
   isProviderInHardCooldown,
   markProviderFailure,
   markProviderSuccess,
-  ProviderId,
+  type ProviderId,
   redactProviderSecrets,
   validateOllamaBaseUrl,
-} from './providerHealth';
+} from './providerHealth.ts';
 
 export const GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED =
   'Answer generation is currently unavailable. Your retrieved evidence is preserved and can still be inspected.';

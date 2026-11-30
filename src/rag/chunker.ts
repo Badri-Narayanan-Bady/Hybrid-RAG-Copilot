@@ -1,5 +1,5 @@
-import { estimateTokenCount } from './tokenizer';
-import { ChunkMetadata, DocumentType, ParsedBlock } from './types';
+import { estimateTokenCount } from './tokenizer.ts';
+import type { ChunkMetadata, DocumentType, ParsedBlock } from './types.ts';
 
 export interface ChunkerConfig {
   targetTokens: number;

@@ -1,4 +1,4 @@
-import { ProviderHealthState } from '../src/rag/types';
+import type { ProviderHealthState } from '../src/rag/types.ts';
 
 export type ProviderId = 'gemini' | 'ollama' | 'huggingface';
 

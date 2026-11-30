@@ -5,7 +5,7 @@ import {
   pipeline,
 } from '@huggingface/transformers';
 import path from 'path';
-import { sanitizeEvidencePassage } from '../src/rag/citationValidator';
+import { sanitizeEvidencePassage } from '../src/rag/citationValidator.ts';
 
 export const DEFAULT_LOCAL_CROSS_ENCODER_MODEL = 'Xenova/ms-marco-MiniLM-L-6-v2';
 export const DEFAULT_LOCAL_EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';

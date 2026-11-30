@@ -235,10 +235,25 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
           { category: 'service_unavailable', code: 'PROXY_WARMUP', requestId, retryable: true }
         );
       }
+      if (res.status === 404) {
+        throw new ApiError(
+          'API endpoint returned HTTP 404. Ensure the Express backend server is running and handling /api/* requests.',
+          404,
+          { category: 'config_error', code: 'API_NOT_FOUND', requestId, retryable: false }
+        );
+      }
       throw new ApiError(
         `Received unexpected HTML page${title ? ` ("${title}")` : ''} instead of API JSON (HTTP ${res.status}).`,
         res.status || 502,
         { category: 'proxy_interstitial', code: 'UNEXPECTED_HTML', requestId, retryable: true }
+      );
+    }
+
+    if (res.status === 404) {
+      throw new ApiError(
+        'API endpoint returned HTTP 404. Ensure the Express backend server is running and handling /api/* requests.',
+        404,
+        { category: 'config_error', code: 'API_NOT_FOUND', requestId, retryable: false }
       );
     }
 

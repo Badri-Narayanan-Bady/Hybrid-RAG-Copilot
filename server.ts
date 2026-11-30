@@ -1,14 +1,13 @@
 import 'dotenv/config';
-import express, { NextFunction, Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import http from 'http';
 import multer from 'multer';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 import {
   authenticateUser,
-  AuthSessionUser,
+  type AuthSessionUser,
   authorizeWorkspaceRequest,
   ensureEnvSeededAdmin,
   getAuthStatusSummary,
@@ -18,16 +17,16 @@ import {
   rotateUserTokens,
   signWorkspaceCapabilityToken,
   verifySessionToken,
-} from './server/auth';
-import { detectProviderStatus } from './server/llmProvider';
-import { getLocalModelRuntimeState, warmupLocalModels } from './server/localModels';
+} from './server/auth.ts';
+import { detectProviderStatus } from './server/llmProvider.ts';
+import { getLocalModelRuntimeState, warmupLocalModels } from './server/localModels.ts';
 import {
   emitStructuredLog,
   generateRequestId,
   getOperationalMetricsSnapshot,
   incrementMetric,
   recordWorkspaceInitLatency,
-} from './server/observability';
+} from './server/observability.ts';
 import {
   askDocuments,
   deleteDocumentFromWorkspace,
@@ -42,23 +41,24 @@ import {
   runComparativeBenchmark,
   streamAskDocuments,
   updateWorkspaceSettings,
-} from './server/ragPipeline';
-import { SAMPLE_DEMO_PROMPTS, SAMPLE_EVALUATION_DATASET } from './server/sampleData';
-import { EXPANDED_100_EVALUATION_DATASET } from './server/expandedEvalData';
+} from './server/ragPipeline.ts';
+import { SAMPLE_DEMO_PROMPTS, SAMPLE_EVALUATION_DATASET } from './server/sampleData.ts';
+import { EXPANDED_100_EVALUATION_DATASET } from './server/expandedEvalData.ts';
 import {
   exportWorkspaceBackup,
   getStorageDiagnostics,
   getStorageRoot,
   initializeWorkspace,
   loadWorkspace,
+  NotFoundError,
   pruneExpiredWorkspaces,
   restoreWorkspaceBackup,
   sanitizeWorkspaceId,
   StorageUnavailableError,
   verifyStorageHealth,
   waitForActiveWorkspaceLocks,
-  WorkspaceBackupBundle,
-} from './server/workspaceStore';
+  type WorkspaceBackupBundle,
+} from './server/workspaceStore.ts';
 
 function resolveServerPort(): number {
   const args = process.argv.slice(2);
@@ -1130,7 +1130,7 @@ async function startServer() {
   app.use('/api', (err: unknown, req: AuthenticatedRequest, res: Response, _next: NextFunction) => {
     const rawMsg = err instanceof Error ? err.message : 'Internal server error';
     const isStorageUnavailable = err instanceof StorageUnavailableError;
-    const isNotFound = !isStorageUnavailable && /not found/i.test(rawMsg);
+    const isNotFound = err instanceof NotFoundError;
     const status = isStorageUnavailable ? 503 : isNotFound ? 404 : 500;
     const code = isStorageUnavailable
       ? 'STORAGE_UNAVAILABLE'
@@ -1153,20 +1153,41 @@ async function startServer() {
     res.status(status).json({ error: message, code, requestId: req.requestId });
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(process.cwd(), 'dist');
+  const isNpmStart = process.env.npm_lifecycle_event === 'start';
+  const isDevExplicit =
+    !isNpmStart &&
+    (process.env.NODE_ENV === 'development' || process.argv.includes('--dev'));
+  const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const isProd =
+    process.env.NODE_ENV === 'production' || isNpmStart || (!isDevExplicit && hasBuiltDist);
 
-  if (isProd && fs.existsSync(distDir)) {
+  if (isProd && hasBuiltDist) {
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
-  } else {
+  } else if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+  } else {
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
+      res
+        .status(503)
+        .send('Production frontend bundle not found. Run "npm run build" before starting the server.');
+    });
   }
 
   const server: http.Server = app.listen(PORT, '0.0.0.0', () => {

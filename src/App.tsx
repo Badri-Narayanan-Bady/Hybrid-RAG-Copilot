@@ -224,6 +224,22 @@ function classifyInitError(err: unknown): InitErrorInfo {
           retryable: true,
           suggestion: 'Retry workspace initialization. If the error persists, share the Support Ref below.',
         };
+      case 'config_error':
+        return {
+          title:
+            err.statusCode === 404
+              ? 'Workspace API Endpoint Not Found (HTTP 404)'
+              : 'Workspace Configuration Error',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: false,
+          suggestion:
+            err.statusCode === 404
+              ? 'The frontend loaded without a reachable /api backend route. Verify the full-stack Node server is running (npm start) and routing /api/* to Express.'
+              : 'Verify workspace configuration or reset your local workspace token.',
+        };
       default:
         return {
           title: 'Workspace Configuration or Request Error',

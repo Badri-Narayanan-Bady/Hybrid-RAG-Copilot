@@ -1,9 +1,9 @@
-import { validateAnswerCitations } from './citationValidator';
-import {
+import { validateAnswerCitations } from './citationValidator.ts';
+import type {
   EvidenceSource,
   FaithfulnessClaimEvaluation,
   SemanticFaithfulnessResult,
-} from './types';
+} from './types.ts';
 
 export interface RawJudgeClaim {
   claimText: string;

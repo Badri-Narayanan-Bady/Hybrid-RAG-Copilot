@@ -1,4 +1,4 @@
-import { tokenizeTechnicalText } from './tokenizer';
+import { tokenizeTechnicalText } from './tokenizer.ts';
 
 export interface VectorSearchHit {
   chunkId: string;

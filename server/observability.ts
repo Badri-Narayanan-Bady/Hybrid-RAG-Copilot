@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { redactProviderSecrets } from './providerHealth';
+import { redactProviderSecrets } from './providerHealth.ts';
 
 export interface StructuredLogEntry {
   timestamp: string;

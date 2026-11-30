@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { ParsedBlock, ParsedDocumentResult } from '../src/rag/types';
+import type { ParsedBlock, ParsedDocumentResult } from '../src/rag/types.ts';
 
 interface TextItemLike {
   str: string;

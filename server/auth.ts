@@ -10,7 +10,7 @@ import {
   StorageUnavailableError,
   verifyStorageHealth,
   workspaceExists,
-} from './workspaceStore';
+} from './workspaceStore.ts';
 
 export type UserRole = 'admin' | 'member' | 'readonly';
 

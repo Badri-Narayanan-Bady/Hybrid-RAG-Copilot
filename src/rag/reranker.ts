@@ -1,5 +1,5 @@
-import { tokenizeTechnicalText } from './tokenizer';
-import { RetrievalCandidate } from './types';
+import { tokenizeTechnicalText } from './tokenizer.ts';
+import type { RetrievalCandidate } from './types.ts';
 
 /**
  * Deterministic CPU Cross-Feature Passage Scorer.

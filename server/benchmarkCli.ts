@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
-import { loadSampleKnowledgeBase, runComparativeBenchmark } from './ragPipeline';
+import { loadSampleKnowledgeBase, runComparativeBenchmark } from './ragPipeline.ts';
 
 async function main() {
   const workspaceId = 'cli_benchmark_ws';

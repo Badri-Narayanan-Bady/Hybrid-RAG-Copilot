@@ -1,4 +1,4 @@
-import { CitationValidationResult, EvidenceSource } from './types';
+import type { CitationValidationResult, EvidenceSource } from './types.ts';
 
 export const ABSTENTION_MESSAGE =
   'I could not find sufficient supporting evidence in the indexed documents to answer this question reliably.';

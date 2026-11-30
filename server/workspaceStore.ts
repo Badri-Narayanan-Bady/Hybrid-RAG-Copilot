@@ -1,9 +1,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { BM25Index, BM25SerializedIndex } from '../src/rag/bm25';
-import { DEFAULT_CHUNKER_CONFIG } from '../src/rag/chunker';
-import {
+import { BM25Index, type BM25SerializedIndex } from '../src/rag/bm25.ts';
+import { DEFAULT_CHUNKER_CONFIG } from '../src/rag/chunker.ts';
+import type {
   ActivityEvent,
   AppSettings,
   BenchmarkReport,
@@ -12,13 +12,13 @@ import {
   StorageHealthDiagnostics,
   VectorIndexMetadata,
   WorkspaceLifecycleState,
-} from '../src/rag/types';
-import { DenseVectorStore, SerializedVectorStore } from '../src/rag/vectorStore';
+} from '../src/rag/types.ts';
+import { DenseVectorStore, type SerializedVectorStore } from '../src/rag/vectorStore.ts';
 import {
   atomicWriteFileSyncImpl,
   LocalDurableStorageAdapter,
-  WorkspaceStorageAdapter,
-} from './storageAdapter';
+  type WorkspaceStorageAdapter,
+} from './storageAdapter.ts';
 
 export const INDEX_SCHEMA_VERSION = '2.0.0';
 export const BACKUP_FORMAT_VERSION = '1.0.0';
@@ -27,6 +27,13 @@ export class StorageUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'StorageUnavailableError';
+  }
+}
+
+export class NotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotFoundError';
   }
 }
 

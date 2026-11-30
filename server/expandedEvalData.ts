@@ -1,5 +1,5 @@
-import { EvaluationQuestion } from '../src/rag/types';
-import { SAMPLE_EVALUATION_DATASET } from './sampleData';
+import type { EvaluationQuestion } from '../src/rag/types.ts';
+import { SAMPLE_EVALUATION_DATASET } from './sampleData.ts';
 
 /**
  * 58 additional grounded evaluation questions across the core 3-document

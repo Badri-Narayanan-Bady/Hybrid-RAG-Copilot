@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import { EvaluationQuestion } from '../src/rag/types';
+import type { EvaluationQuestion } from '../src/rag/types.ts';
 
 export const SAMPLE_NETWORK_MANUAL_MD = `# HelixNet NX-9000 Enterprise Gateway Installation Manual
 
