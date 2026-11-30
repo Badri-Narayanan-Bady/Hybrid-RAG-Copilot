@@ -485,7 +485,27 @@ export function SettingsView({
                   <dt style={{ color: 'var(--rc-text-muted)', fontWeight: 500 }}>Index Schema</dt>
                   <dd className="mb-0 font-mono">v{status.indexHealth.indexVersion} (model-isolated)</dd>
                 </div>
+                {status.workspaceLifecycle && (
+                  <div className="d-flex justify-content-between gap-2">
+                    <dt style={{ color: 'var(--rc-text-muted)', fontWeight: 500 }}>Lifecycle State</dt>
+                    <dd className="mb-0 font-mono">{status.workspaceLifecycle.state}</dd>
+                  </div>
+                )}
+                {status.storageHealth && (
+                  <div className="d-flex justify-content-between gap-2">
+                    <dt style={{ color: 'var(--rc-text-muted)', fontWeight: 500 }}>Storage Adapter</dt>
+                    <dd className="mb-0 font-mono">
+                      {status.storageHealth.adapter} ({status.storageHealth.writable ? 'writable' : 'read-only'})
+                    </dd>
+                  </div>
+                )}
               </dl>
+
+              {status.storageHealth?.durableWarning && (
+                <Alert variant="warning" className="py-1.5 px-2.5 mb-2" style={{ fontSize: '0.75rem' }}>
+                  {status.storageHealth.durableWarning}
+                </Alert>
+              )}
 
               {authNotice && (
                 <Alert variant="success" className="py-1.5 px-2.5 mb-2" style={{ fontSize: '0.76rem' }}>

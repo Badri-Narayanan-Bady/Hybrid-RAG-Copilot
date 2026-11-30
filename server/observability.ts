@@ -19,6 +19,7 @@ export interface StructuredLogEntry {
 }
 
 const latencyBuckets = {
+  initMs: [] as number[],
   retrievalMs: [] as number[],
   rerankingMs: [] as number[],
   generationMs: [] as number[],
@@ -28,6 +29,9 @@ const latencyBuckets = {
 const MAX_LATENCY_SAMPLES = 300;
 
 const counters = {
+  workspaceInitsSucceeded: 0,
+  workspaceInitsRecovered: 0,
+  workspaceInitsFailed: 0,
   documentsIngested: 0,
   documentsRejected: 0,
   documentsDeleted: 0,
@@ -62,6 +66,10 @@ function percentile(values: number[], p: number): number | null {
 
 export function incrementMetric(key: keyof typeof counters, amount = 1): void {
   counters[key] += amount;
+}
+
+export function recordWorkspaceInitLatency(ms: number): void {
+  recordLatency('initMs', ms);
 }
 
 export function recordQueryLatencies(params: {
@@ -144,6 +152,11 @@ export function getOperationalMetricsSnapshot(storageRoot: string) {
     uptimeSec: Math.round(process.uptime()),
     counters: { ...counters },
     latenciesMs: {
+      workspaceInit: {
+        samples: latencyBuckets.initMs.length,
+        p50: percentile(latencyBuckets.initMs, 50),
+        p95: percentile(latencyBuckets.initMs, 95),
+      },
       retrieval: {
         samples: latencyBuckets.retrievalMs.length,
         p50: percentile(latencyBuckets.retrievalMs, 50),

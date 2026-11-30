@@ -242,6 +242,19 @@ export interface ProviderDiagnosticInfo {
   notes: string;
 }
 
+export type WorkspaceLifecycleState =
+  | 'INITIALIZING'
+  | 'READY'
+  | 'RECOVERING'
+  | 'DEGRADED'
+  | 'FAILED';
+
+export interface StorageHealthDiagnostics {
+  adapter: string;
+  writable: boolean;
+  durableWarning: string | null;
+}
+
 export interface ProviderStatus {
   activeEmbeddingEngine: string;
   activeEmbeddingProvider: string;
@@ -257,6 +270,12 @@ export interface ProviderStatus {
   ocrPolicy: string;
   providerReason: string;
   supportedProviders: ProviderDiagnosticInfo[];
+  workspaceLifecycle?: {
+    state: WorkspaceLifecycleState;
+    message?: string;
+    recoveredArtifacts?: string[];
+  };
+  storageHealth?: StorageHealthDiagnostics;
   indexHealth: {
     indexVersion: string;
     compatible: boolean;

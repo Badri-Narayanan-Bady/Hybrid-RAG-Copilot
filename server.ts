@@ -26,6 +26,7 @@ import {
   generateRequestId,
   getOperationalMetricsSnapshot,
   incrementMetric,
+  recordWorkspaceInitLatency,
 } from './server/observability';
 import {
   askDocuments,
@@ -46,16 +47,41 @@ import { SAMPLE_DEMO_PROMPTS, SAMPLE_EVALUATION_DATASET } from './server/sampleD
 import { EXPANDED_100_EVALUATION_DATASET } from './server/expandedEvalData';
 import {
   exportWorkspaceBackup,
+  getStorageDiagnostics,
   getStorageRoot,
+  initializeWorkspace,
   loadWorkspace,
   pruneExpiredWorkspaces,
   restoreWorkspaceBackup,
   sanitizeWorkspaceId,
+  StorageUnavailableError,
+  verifyStorageHealth,
   waitForActiveWorkspaceLocks,
   WorkspaceBackupBundle,
 } from './server/workspaceStore';
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveServerPort(): number {
+  const args = process.argv.slice(2);
+  let cliPort: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--port' && args[i + 1]) {
+      cliPort = args[i + 1];
+      break;
+    }
+    if (args[i].startsWith('--port=')) {
+      cliPort = args[i].slice('--port='.length);
+      break;
+    }
+  }
+  const raw = cliPort ?? process.env.PORT ?? '3000';
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(`Invalid server port "${raw}". Expected an integer between 1 and 65535.`);
+  }
+  return parsed;
+}
+
+const PORT = resolveServerPort();
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -131,8 +157,27 @@ function requireWorkspaceAccess(action: 'read' | 'write' | 'delete' | 'admin') {
       action,
     });
     if (!decision.allowed) {
+      if (decision.statusCode === 503) {
+        incrementMetric('workspaceInitsFailed');
+        res.status(503).json({
+          error: decision.reason || 'Workspace storage is temporarily unavailable.',
+          code: 'STORAGE_UNAVAILABLE',
+          requestId: req.requestId,
+        });
+        return;
+      }
       incrementMetric('authFailures');
-      res.status(decision.statusCode).json({ error: decision.reason || 'Access denied.' });
+      const code =
+        decision.statusCode === 401
+          ? 'AUTH_REQUIRED'
+          : decision.reason?.includes('capability token')
+            ? 'STALE_WORKSPACE_TOKEN'
+            : 'ACCESS_DENIED';
+      res.status(decision.statusCode).json({
+        error: decision.reason || 'Access denied.',
+        code,
+        requestId: req.requestId,
+      });
       return;
     }
     next();
@@ -211,18 +256,62 @@ const FaithfulnessEvalSchema = z.object({
 });
 
 async function startServer() {
-  ensureEnvSeededAdmin();
-  const pruned = pruneExpiredWorkspaces(Number(process.env.WORKSPACE_RETENTION_HOURS) || 72);
-  if (pruned.length > 0) {
+  const storageHealth = verifyStorageHealth();
+  if (!storageHealth.writable) {
     emitStructuredLog({
-      severity: 'INFO',
-      operation: 'workspace_retention_prune',
-      detail: `Pruned ${pruned.length} expired workspace(s).`,
+      severity: 'ERROR',
+      operation: 'startup_storage_check',
+      errorCategory: 'STORAGE_UNAVAILABLE',
+      detail: `Storage root "${getStorageRoot()}" is not writable: ${storageHealth.reason || 'unknown error'}`,
+    });
+  } else {
+    try {
+      ensureEnvSeededAdmin();
+      const retentionHours = Number(process.env.WORKSPACE_RETENTION_HOURS);
+      const safeRetentionHours =
+        Number.isFinite(retentionHours) && retentionHours > 0 ? retentionHours : 72;
+      const pruned = pruneExpiredWorkspaces(safeRetentionHours);
+      if (pruned.length > 0) {
+        emitStructuredLog({
+          severity: 'INFO',
+          operation: 'workspace_retention_prune',
+          detail: `Pruned ${pruned.length} expired workspace(s).`,
+        });
+      }
+    } catch (err) {
+      emitStructuredLog({
+        severity: 'ERROR',
+        operation: 'startup_storage_init',
+        detail: err instanceof Error ? err.message : 'Failed during startup storage housekeeping.',
+      });
+    }
+  }
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    isAuthRequired() &&
+    !process.env.AUTH_SESSION_SECRET?.trim()
+  ) {
+    emitStructuredLog({
+      severity: 'WARN',
+      operation: 'startup_auth_config',
+      detail:
+        'AUTH_REQUIRED=true without AUTH_SESSION_SECRET; sessions will invalidate on container restart.',
+    });
+  }
+
+  const storageDiag = getStorageDiagnostics();
+  if (storageDiag.durableWarning) {
+    emitStructuredLog({
+      severity: 'WARN',
+      operation: 'startup_storage_durability',
+      detail: storageDiag.durableWarning,
     });
   }
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   let isShuttingDown = false;
   const activeStreamControllers = new Set<AbortController>();
@@ -249,10 +338,12 @@ async function startServer() {
     next();
   });
 
-  // Security headers
+  // Security headers (keep X-Frame-Options on /api only so AI Studio / Cloud Run iframe embedding of HTML works cleanly)
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (req.path.startsWith('/api')) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    }
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader(
@@ -265,20 +356,37 @@ async function startServer() {
     next();
   });
 
-  // CORS + CSRF Origin enforcement for browser mutating requests
-  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  // CORS + CSRF Origin enforcement for browser mutating requests (reverse-proxy aware via X-Forwarded-Host / APP_URL)
+  app.use('/api', (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const allowedEnv = (process.env.ALLOWED_ORIGINS || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
     const origin = req.header('origin');
-    const host = req.header('host');
+    const hostHeader = req.header('host')?.trim();
+    const forwardedHostHeader = req
+      .header('x-forwarded-host')
+      ?.split(',')[0]
+      ?.trim();
+
+    let appUrlHost: string | null = null;
+    if (process.env.APP_URL?.trim()) {
+      try {
+        appUrlHost = new URL(process.env.APP_URL.trim()).host;
+      } catch {
+        appUrlHost = null;
+      }
+    }
+
+    const allowedHosts = new Set(
+      [hostHeader, forwardedHostHeader, appUrlHost].filter((v): v is string => Boolean(v))
+    );
 
     const isSameOrigin = (() => {
       if (!origin) return true;
       try {
         const parsed = new URL(origin);
-        return host ? parsed.host === host : false;
+        return allowedHosts.has(parsed.host);
       } catch {
         return false;
       }
@@ -287,7 +395,11 @@ async function startServer() {
     const isAllowedOrigin = !origin || isSameOrigin || allowedEnv.includes(origin);
 
     if (!isAllowedOrigin) {
-      res.status(403).json({ error: `Cross-origin request blocked by CORS/CSRF policy (${origin}).` });
+      res.status(403).json({
+        error: `Cross-origin request blocked by CORS/CSRF policy (${origin}).`,
+        code: 'ORIGIN_BLOCKED',
+        requestId: req.requestId,
+      });
       return;
     }
 
@@ -337,7 +449,7 @@ async function startServer() {
     res.json({ ok: !isShuttingDown, service: 'hybrid-rag-copilot' });
   });
 
-  app.get('/api/health/live', (_req: Request, res: Response) => {
+  const handleLiveness = (_req: Request, res: Response) => {
     if (isShuttingDown) {
       res.status(503).json({ status: 'shutting_down', service: 'hybrid-rag-copilot' });
       return;
@@ -348,18 +460,34 @@ async function startServer() {
       uptimeSec: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     });
-  });
+  };
+  app.get('/api/health/live', handleLiveness);
+  app.get('/api/live', handleLiveness);
 
-  app.get('/api/health/ready', async (_req: Request, res: Response) => {
+  const handleReadiness = async (_req: Request, res: Response) => {
     try {
-      const storageRoot = getStorageRoot();
-      fs.mkdirSync(storageRoot, { recursive: true });
-      fs.accessSync(storageRoot, fs.constants.R_OK | fs.constants.W_OK);
+      const storage = verifyStorageHealth();
+      const diag = getStorageDiagnostics();
+      if (!storage.writable || isShuttingDown) {
+        res.status(503).json({
+          ready: false,
+          storageWritable: storage.writable,
+          storageAdapter: diag.adapter,
+          durableWarning: diag.durableWarning,
+          error: isShuttingDown
+            ? 'Server is shutting down cleanly.'
+            : storage.reason || 'Workspace storage is not writable.',
+        });
+        return;
+      }
+
       const provider = await detectProviderStatus();
       const localModels = getLocalModelRuntimeState();
-      res.status(isShuttingDown ? 503 : 200).json({
-        ready: !isShuttingDown,
+      res.status(200).json({
+        ready: true,
         storageWritable: true,
+        storageAdapter: diag.adapter,
+        durableWarning: diag.durableWarning,
         localModels,
         providers: {
           llmProvider: provider.activeLlmProvider,
@@ -376,10 +504,13 @@ async function startServer() {
     } catch (err) {
       res.status(503).json({
         ready: false,
+        storageWritable: false,
         error: err instanceof Error ? err.message : 'Readiness probe failed.',
       });
     }
-  });
+  };
+  app.get('/api/health/ready', handleReadiness);
+  app.get('/api/ready', handleReadiness);
 
   app.get('/api/health/providers', async (_req: Request, res: Response) => {
     const provider = await detectProviderStatus();
@@ -482,22 +613,34 @@ async function startServer() {
     res.json({ token: nextToken, rotatedAt: new Date().toISOString() });
   });
 
-  // Workspace bootstrap
+  // Workspace bootstrap (idempotent, lock-serialized initialization & recovery)
   app.get(
     '/api/workspace/bootstrap',
     requireWorkspaceAccess('read'),
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      const tStart = performance.now();
       try {
         const workspaceId = getWorkspaceIdFromRequest(req);
-        const ws = loadWorkspace(workspaceId);
-        const status = await getProviderAndIndexStatus(workspaceId);
+        const ws = await initializeWorkspace(workspaceId);
+        const status = await getProviderAndIndexStatus(workspaceId, ws);
         const workspaceToken = !isAuthRequired()
           ? signWorkspaceCapabilityToken(ws.workspaceId)
           : undefined;
+        const durationMs = Number((performance.now() - tStart).toFixed(2));
+        recordWorkspaceInitLatency(durationMs);
+        incrementMetric('workspaceInitsSucceeded');
+        if ((ws.recoveredArtifacts?.length ?? 0) > 0) {
+          incrementMetric('workspaceInitsRecovered');
+        }
         res.json({
           workspaceId: ws.workspaceId,
           workspaceToken,
           authRequired: isAuthRequired(),
+          lifecycleState: ws.lifecycleState,
+          lifecycleMessage: ws.lifecycleMessage,
+          recoveredArtifacts: ws.recoveredArtifacts ?? [],
+          restoredExisting: Boolean(ws.restoredExisting),
+          storageHealth: status.storageHealth,
           documents: ws.manifest.documents,
           settings: ws.settings,
           status,
@@ -507,8 +650,10 @@ async function startServer() {
           samplePrompts: SAMPLE_DEMO_PROMPTS,
           evalQuestionCount: SAMPLE_EVALUATION_DATASET.length,
           expandedEvalQuestionCount: EXPANDED_100_EVALUATION_DATASET.length,
+          requestId: req.requestId,
         });
       } catch (err) {
+        incrementMetric('workspaceInitsFailed');
         next(err);
       }
     }
@@ -709,6 +854,7 @@ async function startServer() {
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
 
       const writeEvent = (payload: unknown) => {
@@ -971,11 +1117,26 @@ async function startServer() {
     }
   );
 
+  // JSON 404 for unknown /api/* routes (must precede SPA fallback)
+  app.use('/api', (req: AuthenticatedRequest, res: Response) => {
+    res.status(404).json({
+      error: `API route not found: ${req.method} ${req.originalUrl}`,
+      code: 'NOT_FOUND',
+      requestId: req.requestId,
+    });
+  });
+
   // JSON error handler for /api/* (never expose stack traces)
   app.use('/api', (err: unknown, req: AuthenticatedRequest, res: Response, _next: NextFunction) => {
     const rawMsg = err instanceof Error ? err.message : 'Internal server error';
-    const isNotFound = /not found/i.test(rawMsg);
-    const status = isNotFound ? 404 : 500;
+    const isStorageUnavailable = err instanceof StorageUnavailableError;
+    const isNotFound = !isStorageUnavailable && /not found/i.test(rawMsg);
+    const status = isStorageUnavailable ? 503 : isNotFound ? 404 : 500;
+    const code = isStorageUnavailable
+      ? 'STORAGE_UNAVAILABLE'
+      : isNotFound
+        ? 'NOT_FOUND'
+        : 'INTERNAL_ERROR';
     const message =
       process.env.NODE_ENV === 'production' && status === 500
         ? 'Internal server error'
@@ -986,9 +1147,10 @@ async function startServer() {
       workspaceId: getWorkspaceIdFromRequest(req),
       operation: 'api_error_handler',
       statusCode: status,
+      errorCategory: code,
       detail: rawMsg,
     });
-    res.status(status).json({ error: message });
+    res.status(status).json({ error: message, code, requestId: req.requestId });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -1038,10 +1200,12 @@ async function startServer() {
       });
       process.exit(0);
     });
+    server.closeIdleConnections?.();
 
     setTimeout(() => {
+      server.closeAllConnections?.();
       process.exit(0);
-    }, 6000).unref();
+    }, 3000).unref();
   };
 
   process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));

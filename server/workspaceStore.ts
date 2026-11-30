@@ -9,22 +9,52 @@ import {
   BenchmarkReport,
   ChunkMetadata,
   DocumentRecord,
+  StorageHealthDiagnostics,
   VectorIndexMetadata,
+  WorkspaceLifecycleState,
 } from '../src/rag/types';
 import { DenseVectorStore, SerializedVectorStore } from '../src/rag/vectorStore';
+import {
+  atomicWriteFileSyncImpl,
+  LocalDurableStorageAdapter,
+  WorkspaceStorageAdapter,
+} from './storageAdapter';
 
 export const INDEX_SCHEMA_VERSION = '2.0.0';
 export const BACKUP_FORMAT_VERSION = '1.0.0';
+
+export class StorageUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+  }
+}
 
 export function getStorageRoot(): string {
   const custom = process.env.WORKSPACE_STORAGE_ROOT?.trim();
   return custom ? path.resolve(custom) : path.resolve(process.cwd(), 'storage', 'workspaces');
 }
 
+export const storageAdapter: WorkspaceStorageAdapter = new LocalDurableStorageAdapter(getStorageRoot);
+
+export function verifyStorageHealth(): { writable: boolean; reason?: string } {
+  return storageAdapter.verifyHealth();
+}
+
+export function getStorageDiagnostics(): StorageHealthDiagnostics {
+  return storageAdapter.getDiagnostics();
+}
+
 export function getSystemStorageDir(): string {
   const root = getStorageRoot();
   const sysDir = path.resolve(root, '_system');
-  fs.mkdirSync(sysDir, { recursive: true });
+  try {
+    storageAdapter.ensureDir(sysDir);
+  } catch (err) {
+    throw new StorageUnavailableError(
+      `System storage directory is unavailable (${err instanceof Error ? err.message : 'unwritable'}).`
+    );
+  }
   return sysDir;
 }
 
@@ -67,6 +97,10 @@ export interface LoadedWorkspace {
   activities: ActivityEvent[];
   compatible: boolean;
   compatibilityError?: string;
+  lifecycleState: WorkspaceLifecycleState;
+  lifecycleMessage?: string;
+  recoveredArtifacts?: string[];
+  restoredExisting?: boolean;
 }
 
 export interface WorkspaceBackupBundle {
@@ -126,38 +160,7 @@ export function assertPathConfined(baseDir: string, targetPath: string): string 
  * and atomically renames over destination.
  */
 export function atomicWriteFileSync(targetPath: string, data: Uint8Array | string): void {
-  const dir = path.dirname(targetPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${targetPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(tmpPath, 'w', 0o600);
-    if (typeof data === 'string') {
-      fs.writeFileSync(fd, data, 'utf-8');
-    } else {
-      fs.writeFileSync(fd, data);
-    }
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = null;
-    fs.renameSync(tmpPath, targetPath);
-  } catch (err) {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close failure
-      }
-    }
-    if (fs.existsSync(tmpPath)) {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch {
-        // ignore cleanup failure
-      }
-    }
-    throw err;
-  }
+  atomicWriteFileSyncImpl(targetPath, data);
 }
 
 function cleanupOrphanTempFiles(dirPath: string): void {
@@ -240,12 +243,21 @@ export function defaultSettings(): AppSettings {
 function getWorkspaceDir(workspaceId: string): string {
   const safeId = sanitizeWorkspaceId(workspaceId);
   const storageRoot = getStorageRoot();
-  fs.mkdirSync(storageRoot, { recursive: true });
-  const dir = assertPathConfined(storageRoot, path.join(storageRoot, safeId));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.mkdirSync(assertPathConfined(dir, path.join(dir, 'documents')), { recursive: true });
-  fs.mkdirSync(assertPathConfined(dir, path.join(dir, 'vector_indexes')), { recursive: true });
-  return dir;
+  try {
+    fs.mkdirSync(storageRoot, { recursive: true });
+    const dir = assertPathConfined(storageRoot, path.join(storageRoot, safeId));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(assertPathConfined(dir, path.join(dir, 'documents')), { recursive: true });
+    fs.mkdirSync(assertPathConfined(dir, path.join(dir, 'vector_indexes')), { recursive: true });
+    return dir;
+  } catch (err) {
+    if (err instanceof Error && /Path traversal/i.test(err.message)) {
+      throw err;
+    }
+    throw new StorageUnavailableError(
+      `Workspace storage directory is unavailable (${err instanceof Error ? err.message : 'unwritable'}).`
+    );
+  }
 }
 
 export function workspaceExists(workspaceId: string): boolean {
@@ -255,9 +267,12 @@ export function workspaceExists(workspaceId: string): boolean {
   return fs.existsSync(dir);
 }
 
-export function getWorkspaceAcl(workspaceId: string): WorkspaceAcl {
+export function getWorkspaceAcl(workspaceId: string, createIfMissing = true): WorkspaceAcl {
   const safeId = sanitizeWorkspaceId(workspaceId);
-  const dir = getWorkspaceDir(safeId);
+  const storageRoot = getStorageRoot();
+  const dir = createIfMissing
+    ? getWorkspaceDir(safeId)
+    : assertPathConfined(storageRoot, path.join(storageRoot, safeId));
   const aclPath = assertPathConfined(dir, path.join(dir, 'acl.json'));
   if (fs.existsSync(aclPath)) {
     try {
@@ -271,7 +286,7 @@ export function getWorkspaceAcl(workspaceId: string): WorkspaceAcl {
         updatedAt: parsed.updatedAt || new Date().toISOString(),
       };
     } catch {
-      // fall through to fresh ACL
+      quarantineCorruptFile(aclPath);
     }
   }
   const now = new Date().toISOString();
@@ -283,7 +298,9 @@ export function getWorkspaceAcl(workspaceId: string): WorkspaceAcl {
     createdAt: now,
     updatedAt: now,
   };
-  atomicWriteFileSync(aclPath, JSON.stringify(fresh, null, 2));
+  if (createIfMissing) {
+    atomicWriteFileSync(aclPath, JSON.stringify(fresh, null, 2));
+  }
   return fresh;
 }
 
@@ -350,8 +367,25 @@ export function saveModelIsolatedVectorStore(
   ws.manifest.embeddingDimension = meta.embeddingDimension;
 }
 
+function quarantineCorruptFile(filePath: string): void {
+  if (!fs.existsSync(filePath)) return;
+  try {
+    const backupPath = `${filePath}.corrupt.${Date.now()}`;
+    fs.renameSync(filePath, backupPath);
+  } catch {
+    // ignore quarantine errors
+  }
+}
+
 export function loadWorkspace(workspaceId: string): LoadedWorkspace {
   const safeId = sanitizeWorkspaceId(workspaceId);
+  const health = verifyStorageHealth();
+  if (!health.writable) {
+    throw new StorageUnavailableError(
+      `Persistent workspace storage is currently unavailable (${health.reason || 'unwritable'}).`
+    );
+  }
+
   const dir = getWorkspaceDir(safeId);
   cleanupOrphanTempFiles(dir);
 
@@ -364,12 +398,17 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
   const benchmarkHistoryPath = assertPathConfined(dir, path.join(dir, 'benchmark_history.json'));
   const activityPath = assertPathConfined(dir, path.join(dir, 'activity.json'));
 
+  const restoredExisting = fs.existsSync(manifestPath);
+  const recoveredArtifacts: string[] = [];
+
   let settings = defaultSettings();
   if (fs.existsSync(settingsPath)) {
     try {
       settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) };
     } catch {
-      // Keep default settings if corrupted
+      quarantineCorruptFile(settingsPath);
+      atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      recoveredArtifacts.push('settings.json (reset corrupt settings)');
     }
   }
 
@@ -399,25 +438,32 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
       manifest = {
         ...manifest,
         ...parsed,
+        workspaceId: safeId,
         vectorIndexes: parsed.vectorIndexes ?? {},
+        documents: Array.isArray(parsed.documents) ? parsed.documents : [],
       };
       if (parsed.indexVersion && parsed.indexVersion !== INDEX_SCHEMA_VERSION && parsed.indexVersion !== '1.0.0') {
         compatible = false;
         compatibilityError = `Index version mismatch (found ${parsed.indexVersion}, expected ${INDEX_SCHEMA_VERSION}). Rebuild index required.`;
       }
     } catch {
+      quarantineCorruptFile(manifestPath);
       compatible = false;
-      compatibilityError = 'Workspace manifest is corrupted. Please rebuild the index.';
+      compatibilityError = 'Corrupted workspace manifest backed up and safely re-initialized. Rebuild index if documents were previously indexed.';
+      recoveredArtifacts.push('manifest.json (quarantined & re-initialized)');
     }
   }
 
   let chunks: ChunkMetadata[] = [];
   if (fs.existsSync(chunksPath)) {
     try {
-      chunks = JSON.parse(fs.readFileSync(chunksPath, 'utf-8')) as ChunkMetadata[];
+      const parsedChunks = JSON.parse(fs.readFileSync(chunksPath, 'utf-8'));
+      chunks = Array.isArray(parsedChunks) ? (parsedChunks as ChunkMetadata[]) : [];
     } catch {
+      quarantineCorruptFile(chunksPath);
       compatible = false;
-      compatibilityError = 'Stored chunk metadata file is corrupted. Rebuild index required.';
+      compatibilityError = 'Corrupted chunk metadata backed up safely. Rebuild index required.';
+      recoveredArtifacts.push('chunks.json (quarantined)');
     }
   }
 
@@ -429,8 +475,10 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
         const rawVec = JSON.parse(fs.readFileSync(modelPath, 'utf-8')) as SerializedVectorStore;
         vectorStore = DenseVectorStore.deserialize(rawVec);
       } catch {
+        quarantineCorruptFile(modelPath);
         compatible = false;
-        compatibilityError = 'Model-isolated dense vector index is corrupted. Rebuild index required.';
+        compatibilityError = 'Model-isolated dense vector index was corrupted and quarantined. Rebuild index required.';
+        recoveredArtifacts.push('vector_index (quarantined)');
       }
     } else if (fs.existsSync(legacyVectorsPath)) {
       try {
@@ -444,14 +492,24 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
   }
 
   let bm25Index = new BM25Index();
+  let bm25NeedsRebuild = false;
   if (fs.existsSync(bm25Path)) {
     try {
       const rawBm25 = JSON.parse(fs.readFileSync(bm25Path, 'utf-8')) as BM25SerializedIndex;
       bm25Index = BM25Index.deserialize(rawBm25);
     } catch {
-      compatible = false;
-      compatibilityError = 'BM25 sparse index is corrupted. Rebuild index required.';
+      quarantineCorruptFile(bm25Path);
+      bm25NeedsRebuild = true;
     }
+  } else if (chunks.length > 0) {
+    bm25NeedsRebuild = true;
+  }
+
+  if (bm25NeedsRebuild && chunks.length > 0) {
+    bm25Index = new BM25Index();
+    bm25Index.build(chunks);
+    atomicWriteFileSync(bm25Path, JSON.stringify(bm25Index.serialize()));
+    recoveredArtifacts.push('bm25.json (reconstructed from chunks)');
   }
 
   if (
@@ -492,6 +550,20 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
     }
   }
 
+  const lifecycleState: WorkspaceLifecycleState = !compatible
+    ? 'DEGRADED'
+    : recoveredArtifacts.length > 0
+      ? 'RECOVERING'
+      : 'READY';
+
+  const lifecycleMessage = !compatible
+    ? compatibilityError
+    : recoveredArtifacts.length > 0
+      ? `Safely recovered workspace artifacts: ${recoveredArtifacts.join(', ')}.`
+      : restoredExisting
+        ? 'Restored existing workspace state.'
+        : 'Initialized new workspace cleanly.';
+
   return {
     workspaceId: safeId,
     dir,
@@ -505,7 +577,49 @@ export function loadWorkspace(workspaceId: string): LoadedWorkspace {
     activities,
     compatible,
     compatibilityError,
+    lifecycleState,
+    lifecycleMessage,
+    recoveredArtifacts,
+    restoredExisting,
   };
+}
+
+/**
+ * Idempotent, locked workspace initialization entrypoint.
+ * Persists initial baseline files atomically on first creation so reloads
+ * cleanly restore the exact workspace state, and recovers safely from
+ * interrupted or corrupted index artifacts without losing stored documents.
+ */
+export async function initializeWorkspace(workspaceId: string): Promise<LoadedWorkspace> {
+  return withWorkspaceLock(workspaceId, () => {
+    const ws = loadWorkspace(workspaceId);
+    const manifestPath = assertPathConfined(ws.dir, path.join(ws.dir, 'manifest.json'));
+    const settingsPath = assertPathConfined(ws.dir, path.join(ws.dir, 'settings.json'));
+    const chunksPath = assertPathConfined(ws.dir, path.join(ws.dir, 'chunks.json'));
+    const bm25Path = assertPathConfined(ws.dir, path.join(ws.dir, 'bm25.json'));
+
+    if (!fs.existsSync(settingsPath)) {
+      atomicWriteFileSync(settingsPath, JSON.stringify(ws.settings, null, 2));
+    }
+    if (!fs.existsSync(chunksPath)) {
+      atomicWriteFileSync(chunksPath, JSON.stringify(ws.chunks));
+    }
+    if (!fs.existsSync(bm25Path)) {
+      atomicWriteFileSync(bm25Path, JSON.stringify(ws.bm25Index.serialize()));
+    }
+    if (!fs.existsSync(manifestPath) || (ws.recoveredArtifacts?.length ?? 0) > 0) {
+      atomicWriteFileSync(manifestPath, JSON.stringify(ws.manifest, null, 2));
+    }
+    const aclPath = assertPathConfined(ws.dir, path.join(ws.dir, 'acl.json'));
+    if (!fs.existsSync(aclPath)) {
+      getWorkspaceAcl(ws.workspaceId, true);
+    }
+
+    if (ws.lifecycleState === 'RECOVERING') {
+      ws.lifecycleState = 'READY';
+    }
+    return ws;
+  });
 }
 
 export function saveWorkspace(ws: LoadedWorkspace): void {

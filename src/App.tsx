@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   BarChart3,
   BookOpenCheck,
   Compass,
@@ -11,6 +12,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Search,
   SearchCode,
   Settings,
@@ -19,7 +21,16 @@ import {
 import { MotionConfig, motion } from 'motion/react';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Form, Modal, Offcanvas, Spinner } from 'react-bootstrap';
-import { ApiError, AuthStatusPayload, IngestOutcomeClient, ragApi } from './api/client';
+import {
+  ApiError,
+  ApiErrorCategory,
+  AuthStatusPayload,
+  clearWorkspaceCapToken,
+  getOrCreateWorkspaceId,
+  getWorkspaceCapToken,
+  IngestOutcomeClient,
+  ragApi,
+} from './api/client';
 import type { ActiveStreamState } from './components/AskView';
 import { NavSection, OverviewView } from './components/OverviewView';
 import {
@@ -117,6 +128,124 @@ const SECTION_LABELS: Record<NavSection, string> = {
   settings: 'Settings',
 };
 
+type InitPhase =
+  | 'initializing'
+  | 'connecting'
+  | 'restoring'
+  | 'recovering'
+  | 'retrying'
+  | 'ready'
+  | 'temporary_failure'
+  | 'permanent_failure';
+
+interface InitErrorInfo {
+  title: string;
+  message: string;
+  category: ApiErrorCategory;
+  statusCode?: number;
+  requestId?: string;
+  retryable: boolean;
+  suggestion: string;
+}
+
+const MAX_AUTO_INIT_RETRIES = 3;
+const INIT_RETRY_DELAYS_MS = [800, 1600, 3200];
+
+function classifyInitError(err: unknown): InitErrorInfo {
+  if (err instanceof ApiError) {
+    switch (err.category) {
+      case 'auth_required':
+        return {
+          title: 'Workspace Authentication Required',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: false,
+          suggestion: 'Sign in with your workspace credentials to restore access.',
+        };
+      case 'proxy_interstitial':
+        return {
+          title: 'Preview Session Verification Required',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: err.retryable,
+          suggestion: 'Reload the browser page to refresh your session cookies, then retry.',
+        };
+      case 'capability_stale':
+        return {
+          title: 'Session Token Refresh Needed',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: true,
+          suggestion: 'Clear the stale workspace session token and reconnect to the existing workspace.',
+        };
+      case 'storage_unavailable':
+        return {
+          title: 'Workspace Storage Temporarily Unavailable',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: true,
+          suggestion: 'Persistent workspace storage is temporarily unreachable. Retry shortly.',
+        };
+      case 'service_unavailable':
+        return {
+          title: 'Workspace Service Warming Up',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: true,
+          suggestion: 'The server or container instance is starting up. Retrying automatically.',
+        };
+      case 'network':
+        return {
+          title: 'Network Connection Interrupted',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: true,
+          suggestion: 'Check your network connection or wait for the backend server to become reachable.',
+        };
+      case 'server_error':
+        return {
+          title: 'Workspace Server Error',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: true,
+          suggestion: 'Retry workspace initialization. If the error persists, share the Support Ref below.',
+        };
+      default:
+        return {
+          title: 'Workspace Configuration or Request Error',
+          message: err.message,
+          category: err.category,
+          statusCode: err.statusCode,
+          requestId: err.requestId,
+          retryable: false,
+          suggestion: 'Verify workspace configuration or reset your local workspace token.',
+        };
+    }
+  }
+
+  return {
+    title: 'Unable to Initialize Workspace',
+    message: err instanceof Error ? err.message : 'Unable to connect to workspace server.',
+    category: 'network',
+    retryable: true,
+    suggestion: 'Retry connecting to the workspace server.',
+  };
+}
+
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -134,8 +263,18 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [tourState, setTourState] = useState<TourSavedState>(() => loadTourState());
 
-  const [loadingBootstrap, setLoadingBootstrap] = useState(true);
-  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [initPhase, setInitPhase] = useState<InitPhase>('initializing');
+  const [initRetryAttempt, setInitRetryAttempt] = useState<number>(0);
+  const [initError, setInitError] = useState<InitErrorInfo | null>(null);
+  const [workspaceNotice, setWorkspaceNotice] = useState<{
+    variant: 'warning' | 'info';
+    message: string;
+    showKnowledgeAction?: boolean;
+  } | null>(null);
+  const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
   const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authGateUser, setAuthGateUser] = useState('');
@@ -206,43 +345,125 @@ export default function App() {
     }
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
-    setLoadingBootstrap(true);
-    setBootstrapError(null);
-    try {
-      await refreshAuthStatus();
-      const data = await ragApi.bootstrap();
-      setWorkspaceId(data.workspaceId);
-      setDocuments(data.documents);
-      setSettings(data.settings);
-      setRetrievalMode(data.settings.defaultRetrievalMode);
-      setStatus(data.status);
-      setLatestBenchmark(data.latestBenchmark);
-      setBenchmarkHistory(
-        data.benchmarkHistory ?? (data.latestBenchmark ? [data.latestBenchmark] : [])
-      );
-      setActivities(data.activities ?? []);
-      setSamplePrompts(data.samplePrompts);
-      setEvalQuestionCount(data.evalQuestionCount);
-      if (data.expandedEvalQuestionCount) {
-        setExpandedEvalQuestionCount(data.expandedEvalQuestionCount);
-      }
-      setAuthModalOpen(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.statusCode === 401) {
-        setAuthModalOpen(true);
-      }
-      setBootstrapError(
-        err instanceof Error ? err.message : 'Unable to connect to workspace server.'
-      );
-    } finally {
-      setLoadingBootstrap(false);
+  const clearPendingRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
     }
-  }, [refreshAuthStatus]);
+  }, []);
+
+  const loadBootstrap = useCallback(
+    async (options?: { attempt?: number; resetCapToken?: boolean }) => {
+      if (bootstrapInFlightRef.current && (options?.attempt ?? 0) === 0 && !options?.resetCapToken) {
+        return bootstrapInFlightRef.current;
+      }
+
+      clearPendingRetryTimer();
+      const attempt = options?.attempt ?? 0;
+      const currentWsId = getOrCreateWorkspaceId();
+
+      if (options?.resetCapToken) {
+        clearWorkspaceCapToken(currentWsId);
+      }
+
+      const execute = async () => {
+        if (!isMountedRef.current) return;
+        const hasSavedToken = Boolean(getWorkspaceCapToken(currentWsId));
+        setInitRetryAttempt(attempt);
+        setInitPhase(attempt > 0 ? 'retrying' : hasSavedToken ? 'restoring' : 'connecting');
+        if (attempt === 0) {
+          setInitError(null);
+        }
+
+        try {
+          await refreshAuthStatus();
+          const data = await ragApi.bootstrap();
+          if (!isMountedRef.current) return;
+
+          setWorkspaceId(data.workspaceId);
+          setDocuments(data.documents);
+          setSettings(data.settings);
+          setRetrievalMode(data.settings.defaultRetrievalMode);
+          setStatus(data.status);
+          setLatestBenchmark(data.latestBenchmark);
+          setBenchmarkHistory(
+            data.benchmarkHistory ?? (data.latestBenchmark ? [data.latestBenchmark] : [])
+          );
+          setActivities(data.activities ?? []);
+          setSamplePrompts(data.samplePrompts);
+          setEvalQuestionCount(data.evalQuestionCount);
+          if (data.expandedEvalQuestionCount) {
+            setExpandedEvalQuestionCount(data.expandedEvalQuestionCount);
+          }
+
+          if (data.status.workspaceLifecycle?.state === 'DEGRADED' || !data.status.indexHealth.compatible) {
+            setWorkspaceNotice({
+              variant: 'warning',
+              message:
+                data.status.workspaceLifecycle?.message ||
+                data.status.indexHealth.rebuildReason ||
+                'Workspace index artifacts were quarantined or need rebuilding. Stored documents remain intact.',
+              showKnowledgeAction: true,
+            });
+          } else if ((data.recoveredArtifacts?.length ?? 0) > 0) {
+            setWorkspaceNotice({
+              variant: 'info',
+              message: `Recovered workspace index state cleanly (${data.recoveredArtifacts?.join(', ')}).`,
+              showKnowledgeAction: false,
+            });
+          } else {
+            setWorkspaceNotice(null);
+          }
+
+          setAuthModalOpen(false);
+          setInitError(null);
+          setInitRetryAttempt(0);
+          setInitPhase('ready');
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          const classified = classifyInitError(err);
+          setInitError(classified);
+
+          if (classified.category === 'auth_required') {
+            setAuthModalOpen(true);
+            setInitPhase('permanent_failure');
+            return;
+          }
+
+          if (classified.retryable && attempt < MAX_AUTO_INIT_RETRIES) {
+            const delayMs = INIT_RETRY_DELAYS_MS[attempt] ?? 3200;
+            setInitPhase('retrying');
+            setInitRetryAttempt(attempt + 1);
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              void loadBootstrap({ attempt: attempt + 1 });
+            }, delayMs);
+            return;
+          }
+
+          setInitPhase(classified.retryable ? 'temporary_failure' : 'permanent_failure');
+        }
+      };
+
+      const promise = execute().finally(() => {
+        if (bootstrapInFlightRef.current === promise) {
+          bootstrapInFlightRef.current = null;
+        }
+      });
+      bootstrapInFlightRef.current = promise;
+      return promise;
+    },
+    [clearPendingRetryTimer, refreshAuthStatus]
+  );
 
   useEffect(() => {
-    void loadBootstrap();
-  }, [loadBootstrap]);
+    isMountedRef.current = true;
+    void loadBootstrap({ attempt: 0 });
+    return () => {
+      isMountedRef.current = false;
+      clearPendingRetryTimer();
+    };
+  }, [clearPendingRetryTimer, loadBootstrap]);
 
   const handleLoadSampleDocs = async (): Promise<IngestOutcomeClient[]> => {
     setIsDocBusy(true);
@@ -718,7 +939,7 @@ export default function App() {
 
           {/* Main View Content */}
           <main id="main-content" className="copilot-content-wrap" data-tour="app-main">
-            {tourState.status === 'unseen' && !loadingBootstrap && !bootstrapError && (
+            {tourState.status === 'unseen' && initPhase === 'ready' && !initError && (
               <Alert
                 variant="light"
                 className="copilot-card mb-4 p-3 d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2"
@@ -753,21 +974,100 @@ export default function App() {
               </Alert>
             )}
 
-            {loadingBootstrap ? (
-              <div className="copilot-card p-5 text-center" style={{ fontSize: '0.88rem', color: 'var(--rc-text-muted)' }}>
-                Initializing workspace dual index and provider status...
-              </div>
-            ) : bootstrapError || !status || !settings ? (
-              <Alert variant="danger" className="rounded-3 p-4">
-                <div className="fw-semibold mb-1">Workspace Initialization Failed</div>
-                <p className="mb-3" style={{ fontSize: '0.84rem' }}>
-                  {bootstrapError || 'Unknown server connection error.'}
-                </p>
-                <div className="d-flex gap-2">
-                  <Button size="sm" variant="outline-danger" onClick={() => void loadBootstrap()}>
-                    Retry Connection
+            {workspaceNotice && initPhase === 'ready' && (
+              <Alert
+                variant={workspaceNotice.variant}
+                dismissible
+                onClose={() => setWorkspaceNotice(null)}
+                className="rounded-3 mb-4 py-2.5 px-3 d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2"
+                style={{ fontSize: '0.83rem' }}
+              >
+                <div className="d-flex align-items-center gap-2">
+                  <AlertTriangle size={16} className="flex-shrink-0" />
+                  <span>{workspaceNotice.message}</span>
+                </div>
+                {workspaceNotice.showKnowledgeAction && (
+                  <Button
+                    size="sm"
+                    variant="outline-warning"
+                    onClick={() => setActiveSection('knowledge')}
+                  >
+                    Open Knowledge Base
                   </Button>
-                  {authStatus?.authRequired && (
+                )}
+              </Alert>
+            )}
+
+            {initPhase === 'initializing' ||
+            initPhase === 'connecting' ||
+            initPhase === 'restoring' ||
+            initPhase === 'recovering' ||
+            initPhase === 'retrying' ? (
+              <div className="copilot-card p-5 text-center d-flex flex-column align-items-center gap-2" style={{ fontSize: '0.88rem', color: 'var(--rc-text-muted)' }}>
+                <Spinner animation="border" size="sm" />
+                <div className="fw-medium" style={{ color: 'var(--rc-text-primary)' }}>
+                  {initPhase === 'retrying'
+                    ? `Reconnecting to workspace (retry ${initRetryAttempt} of ${MAX_AUTO_INIT_RETRIES})...`
+                    : initPhase === 'restoring'
+                      ? 'Restoring workspace session, document manifest, and dual indexes...'
+                      : initPhase === 'recovering'
+                        ? 'Recovering workspace artifacts safely...'
+                        : 'Initializing workspace dual index and provider status...'}
+                </div>
+                {initError && initPhase === 'retrying' && (
+                  <div style={{ fontSize: '0.78rem' }}>{initError.message}</div>
+                )}
+              </div>
+            ) : initPhase === 'temporary_failure' || initPhase === 'permanent_failure' || !status || !settings ? (
+              <Alert
+                variant={initPhase === 'temporary_failure' ? 'warning' : 'danger'}
+                className="rounded-3 p-4"
+              >
+                <div className="fw-semibold mb-1">
+                  {initError?.title || 'Workspace Initialization Failed'}
+                </div>
+                <p className="mb-2" style={{ fontSize: '0.84rem' }}>
+                  {initError?.message || 'Unable to establish workspace session with the server.'}
+                </p>
+                {initError?.suggestion && (
+                  <p className="mb-3" style={{ fontSize: '0.8rem', opacity: 0.9 }}>
+                    {initError.suggestion}
+                  </p>
+                )}
+                {(initError?.requestId || workspaceId) && (
+                  <div className="font-mono mb-3" style={{ fontSize: '0.74rem', opacity: 0.85 }}>
+                    {initError?.requestId ? `Support Ref: ${initError.requestId}` : ''}
+                    {initError?.requestId && workspaceId ? ' · ' : ''}
+                    {workspaceId ? `Workspace: ${workspaceId}` : ''}
+                  </div>
+                )}
+                <div className="d-flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant={initPhase === 'temporary_failure' ? 'outline-dark' : 'outline-danger'}
+                    className="d-inline-flex align-items-center gap-1.5"
+                    onClick={() => void loadBootstrap({ attempt: 0 })}
+                  >
+                    <RefreshCw size={13} />
+                    <span>Retry Connection</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="btn-copilot-ghost"
+                    onClick={() => void loadBootstrap({ attempt: 0, resetCapToken: true })}
+                  >
+                    Refresh Session Token
+                  </Button>
+                  {initError?.category === 'proxy_interstitial' && (
+                    <Button
+                      size="sm"
+                      className="btn-copilot-primary"
+                      onClick={() => window.location.reload()}
+                    >
+                      Reload Page
+                    </Button>
+                  )}
+                  {(authStatus?.authRequired || initError?.category === 'auth_required') && (
                     <Button size="sm" className="btn-copilot-primary" onClick={() => setAuthModalOpen(true)}>
                       Sign In
                     </Button>

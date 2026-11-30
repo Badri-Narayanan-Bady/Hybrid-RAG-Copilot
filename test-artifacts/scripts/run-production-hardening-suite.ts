@@ -213,7 +213,9 @@ async function main() {
 
       const isQuotaDegraded =
         res.json.generationAvailable === false &&
-        /quota|429|resource_exhausted|rate\/quota cooldown/i.test(String(res.json.generationError || ''));
+        /quota|429|resource_exhausted|rate\/quota cooldown|high demand|503|service unavailable|temporary/i.test(
+          String(res.json.generationError || '')
+        );
 
       if (isQuotaDegraded) {
         liveGeminiQuotaBlocked = true;
@@ -327,7 +329,7 @@ async function main() {
       });
       await new Promise<void>((resolve) => mockOllamaSrv!.listen(3102, '127.0.0.1', () => resolve()));
 
-      ollamaAppProc = spawn('npx', ['tsx', 'server.ts'], {
+      ollamaAppProc = spawn('node', ['--import', 'tsx', 'server.ts'], {
         cwd: process.cwd(),
         env: {
           ...process.env,
@@ -369,52 +371,73 @@ async function main() {
       sseWorkspace = 'ollama_harness_ws';
     }
 
-    const sseStart = performance.now();
-    let ttftMs: number | null = null;
-    let sseComplete: any = null;
-    let sseDeltas = 0;
-    const sseRes = await fetch(`${sseBaseUrl}/api/ask/stream`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-workspace-id': sseWorkspace,
-      },
-      body: JSON.stringify({
-        question: 'What MFA method is required for privileged administrator roles?',
-        retrievalMode: 'hybrid_reranked',
-      }),
-    });
-    assert.equal(sseRes.status, 200);
-    const reader = sseRes.body!.getReader();
-    const decoder = new TextDecoder();
-    let sseBuf = '';
-    let sseErrorEvent: string | null = null;
-    const consumeSseFrame = (f: string) => {
-      const line = f.split('\n').find((l) => l.startsWith('data: '));
-      if (!line) return;
-      const evt = JSON.parse(line.slice(6));
-      if (evt.type === 'token') {
-        if (ttftMs === null) ttftMs = Number((performance.now() - sseStart).toFixed(2));
-        sseDeltas += 1;
-      } else if (evt.type === 'complete') {
-        sseComplete = evt.response;
-      } else if (evt.type === 'error') {
-        sseErrorEvent = evt.message || 'unknown sse error';
+    const runSsePass = async (targetBase: string, targetWs: string) => {
+      const start = performance.now();
+      let firstTokenMs: number | null = null;
+      let complete: any = null;
+      let deltas = 0;
+      let errEvt: string | null = null;
+      const res = await fetch(`${targetBase}/api/ask/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-workspace-id': targetWs,
+        },
+        body: JSON.stringify({
+          question: 'What MFA method is required for privileged administrator roles?',
+          retrievalMode: 'hybrid_reranked',
+        }),
+      });
+      assert.equal(res.status, 200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      const consume = (f: string) => {
+        const line = f.split('\n').find((l) => l.startsWith('data: '));
+        if (!line) return;
+        const evt = JSON.parse(line.slice(6));
+        if (evt.type === 'token') {
+          if (firstTokenMs === null) firstTokenMs = Number((performance.now() - start).toFixed(2));
+          deltas += 1;
+        } else if (evt.type === 'complete') {
+          complete = evt.response;
+        } else if (evt.type === 'error') {
+          errEvt = evt.message || 'unknown sse error';
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const frames = buf.split('\n\n');
+        buf = frames.pop() ?? '';
+        for (const f of frames) consume(f);
       }
+      if (buf.trim()) consume(buf);
+      return { firstTokenMs, complete, deltas, errEvt };
     };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      sseBuf += decoder.decode(value, { stream: true });
-      const frames = sseBuf.split('\n\n');
-      sseBuf = frames.pop() ?? '';
-      for (const f of frames) {
-        consumeSseFrame(f);
-      }
+
+    let sseRun = await runSsePass(sseBaseUrl, sseWorkspace);
+    if (
+      sseRun.complete &&
+      !sseRun.complete.generationAvailable &&
+      /quota|429|resource_exhausted|rate\/quota cooldown|high demand|503|service unavailable|temporary/i.test(
+        String(sseRun.complete.generationError || '')
+      )
+    ) {
+      liveGeminiQuotaBlocked = true;
+      liveGeminiQuotaReason = String(sseRun.complete.generationError || '').slice(0, 260);
+      assert.ok(sseRun.complete.sources?.length > 0, 'Upstream SSE outage must preserve evidence sources');
+      await startOllamaHarnessIfNeeded();
+      sseBaseUrl = 'http://127.0.0.1:3103';
+      sseWorkspace = 'ollama_harness_ws';
+      sseRun = await runSsePass(sseBaseUrl, sseWorkspace);
     }
-    if (sseBuf.trim()) {
-      consumeSseFrame(sseBuf);
-    }
+
+    const ttftMs = sseRun.firstTokenMs;
+    const sseComplete = sseRun.complete;
+    const sseDeltas = sseRun.deltas;
+    const sseErrorEvent = sseRun.errEvt;
     assert.ok(
       sseComplete && sseComplete.generationAvailable,
       `SSE stream must complete cleanly (sseComplete=${JSON.stringify(sseComplete)}, sseError=${sseErrorEvent}, deltas=${sseDeltas})`
@@ -670,7 +693,7 @@ async function main() {
                           claimText: 'Grounded sub-claim.',
                           citedIds: hc.category === 'wrong_citation' ? ['S99'] : ['S1'],
                           supportingEvidenceIds: ['S1'],
-                          verdict: (hc.category === 'wrong_citation' ? 'unsupported' : 'supported') as const,
+                          verdict: (hc.category === 'wrong_citation' ? 'unsupported' : 'supported') as 'supported' | 'unsupported',
                           rationale: 'Primary evidence match.',
                         },
                       ]
@@ -741,8 +764,9 @@ async function main() {
       });
     }
 
-    if (ollamaAppProc) {
-      ollamaAppProc.kill('SIGTERM');
+    const procToKill = ollamaAppProc as ReturnType<typeof spawn> | null;
+    if (procToKill) {
+      procToKill.kill('SIGTERM');
     }
     if (mockOllamaSrv) {
       mockOllamaSrv.close();

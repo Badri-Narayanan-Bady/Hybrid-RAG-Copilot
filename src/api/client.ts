@@ -11,16 +11,58 @@ import {
   RerankerDescriptor,
   RetrievalMode,
   SemanticFaithfulnessResult,
+  StorageHealthDiagnostics,
+  WorkspaceLifecycleState,
 } from '../rag/types';
 
 const WORKSPACE_STORAGE_KEY = 'hybrid_rag_workspace_id';
 const AUTH_TOKEN_KEY = 'hybrid_rag_auth_token';
 
+export type ApiErrorCategory =
+  | 'network'
+  | 'service_unavailable'
+  | 'storage_unavailable'
+  | 'auth_required'
+  | 'capability_stale'
+  | 'proxy_interstitial'
+  | 'config_error'
+  | 'client_error'
+  | 'server_error';
+
 export class ApiError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode: number) {
+  category: ApiErrorCategory;
+  code?: string;
+  requestId?: string;
+  retryable: boolean;
+
+  constructor(
+    message: string,
+    statusCode: number,
+    options?: {
+      category?: ApiErrorCategory;
+      code?: string;
+      requestId?: string;
+      retryable?: boolean;
+    }
+  ) {
     super(message);
+    this.name = 'ApiError';
     this.statusCode = statusCode;
+    this.category =
+      options?.category ??
+      (statusCode === 0
+        ? 'network'
+        : statusCode === 401
+          ? 'auth_required'
+          : statusCode >= 500
+            ? 'server_error'
+            : 'client_error');
+    this.code = options?.code;
+    this.requestId = options?.requestId;
+    this.retryable =
+      options?.retryable ??
+      (statusCode === 0 || statusCode === 429 || statusCode === 502 || statusCode === 503 || statusCode === 504);
   }
 }
 
@@ -79,6 +121,14 @@ export function setWorkspaceCapToken(workspaceId: string, token: string | undefi
   }
 }
 
+export function clearWorkspaceCapToken(workspaceId: string): void {
+  try {
+    window.localStorage.removeItem(`hybrid_rag_ws_token_${workspaceId}`);
+  } catch {
+    // ignore
+  }
+}
+
 export interface AuthUserSummary {
   userId: string;
   username: string;
@@ -97,6 +147,11 @@ export interface BootstrapPayload {
   workspaceId: string;
   workspaceToken?: string;
   authRequired?: boolean;
+  lifecycleState?: WorkspaceLifecycleState;
+  lifecycleMessage?: string;
+  recoveredArtifacts?: string[];
+  restoredExisting?: boolean;
+  storageHealth?: StorageHealthDiagnostics;
   documents: DocumentRecord[];
   settings: AppSettings;
   status: ProviderStatus;
@@ -106,6 +161,7 @@ export interface BootstrapPayload {
   samplePrompts: string[];
   evalQuestionCount: number;
   expandedEvalQuestionCount?: number;
+  requestId?: string;
 }
 
 export interface IngestOutcomeClient {
@@ -148,25 +204,169 @@ function buildAuthHeaders(extra?: HeadersInit): Headers {
   return headers;
 }
 
-async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function parseApiResponse<T>(res: Response): Promise<T> {
+  const requestId = res.headers.get('x-request-id') || undefined;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text();
+
+  if (!contentType.includes('application/json')) {
+    const looksLikeHtml = /<html|<!doctype|<title>/i.test(rawText);
+    if (looksLikeHtml) {
+      const titleMatch = rawText.match(/<title>([^<]+)<\/title>/i);
+      const title = titleMatch ? titleMatch[1].trim() : '';
+      if (/cookie check|user_auth/i.test(rawText)) {
+        throw new ApiError(
+          'Browser preview session check intercepted the API request. Refresh the page to renew your preview session cookies.',
+          res.status || 401,
+          { category: 'proxy_interstitial', code: 'PROXY_AUTH_INTERSTITIAL', requestId, retryable: false }
+        );
+      }
+      if (res.status === 403 || /forbidden/i.test(title)) {
+        throw new ApiError(
+          'Workspace capability token expired after a server restart or proxy check.',
+          403,
+          { category: 'capability_stale', code: 'PROXY_403', requestId, retryable: true }
+        );
+      }
+      if (res.status === 502 || res.status === 503 || res.status === 504 || /warmup|starting/i.test(rawText)) {
+        throw new ApiError(
+          'Backend workspace service is warming up or temporarily unavailable.',
+          res.status || 503,
+          { category: 'service_unavailable', code: 'PROXY_WARMUP', requestId, retryable: true }
+        );
+      }
+      throw new ApiError(
+        `Received unexpected HTML page${title ? ` ("${title}")` : ''} instead of API JSON (HTTP ${res.status}).`,
+        res.status || 502,
+        { category: 'proxy_interstitial', code: 'UNEXPECTED_HTML', requestId, retryable: true }
+      );
+    }
+
+    throw new ApiError(
+      `Unexpected non-JSON API response (HTTP ${res.status}).`,
+      res.status || 502,
+      { category: 'server_error', requestId, retryable: res.status >= 500 }
+    );
+  }
+
+  let data: Record<string, unknown>;
+  try {
+    data = (rawText ? JSON.parse(rawText) : {}) as Record<string, unknown>;
+  } catch {
+    throw new ApiError(
+      `Malformed JSON payload returned by server (HTTP ${res.status}).`,
+      res.status || 502,
+      { category: 'server_error', requestId, retryable: true }
+    );
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      (typeof data.error === 'string' && data.error) || `Request failed with HTTP ${res.status}`;
+    const code = typeof data.code === 'string' ? data.code : undefined;
+    const errReqId = typeof data.requestId === 'string' ? data.requestId : requestId;
+
+    let category: ApiErrorCategory = 'client_error';
+    let retryable = false;
+
+    if (res.status === 401 || code === 'AUTH_REQUIRED') {
+      category = 'auth_required';
+      retryable = false;
+    } else if (
+      res.status === 403 &&
+      (code === 'STALE_WORKSPACE_TOKEN' || /capability token/i.test(errMsg))
+    ) {
+      category = 'capability_stale';
+      retryable = true;
+    } else if (res.status === 503 && code === 'STORAGE_UNAVAILABLE') {
+      category = 'storage_unavailable';
+      retryable = true;
+    } else if (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) {
+      category = 'service_unavailable';
+      retryable = true;
+    } else if (res.status >= 500) {
+      category = 'server_error';
+      retryable = true;
+    }
+
+    throw new ApiError(errMsg, res.status, {
+      category,
+      code,
+      requestId: errReqId,
+      retryable,
+    });
+  }
+
+  return data as unknown as T;
+}
+
+async function performFetch(url: string, options: RequestInit, headers: Headers): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...options,
+      headers,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError(
+      'Unable to reach the workspace server. Check your network connection or wait a moment for the service to start.',
+      0,
+      { category: 'network', code: 'NETWORK_ERROR', retryable: true }
+    );
+  }
+}
+
+async function apiFetch<T>(
+  url: string,
+  options: RequestInit = {},
+  allowCapRecovery = true
+): Promise<T> {
+  const wsId = getOrCreateWorkspaceId();
+  const hadCapToken = Boolean(getWorkspaceCapToken(wsId));
   const headers = buildAuthHeaders(options.headers);
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const res = await performFetch(url, options, headers);
+  try {
+    return await parseApiResponse<T>(res);
+  } catch (err) {
+    if (
+      allowCapRecovery &&
+      err instanceof ApiError &&
+      err.statusCode === 403 &&
+      err.category === 'capability_stale' &&
+      hadCapToken &&
+      !getAuthToken()
+    ) {
+      clearWorkspaceCapToken(wsId);
+      if (!url.startsWith('/api/workspace/bootstrap')) {
+        await ragApi.bootstrap();
+      }
+      return apiFetch<T>(url, options, false);
+    }
+    throw err;
+  }
+}
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+function validateBootstrapPayload(data: BootstrapPayload): BootstrapPayload {
+  if (
+    !data ||
+    typeof data.workspaceId !== 'string' ||
+    !data.settings ||
+    !data.status ||
+    !data.status.indexHealth
+  ) {
     throw new ApiError(
-      (data as { error?: string }).error || `Request failed with HTTP ${res.status}`,
-      res.status
+      'Workspace bootstrap returned an incomplete response structure.',
+      502,
+      { category: 'server_error', code: 'INVALID_BOOTSTRAP_PAYLOAD', requestId: data?.requestId, retryable: true }
     );
   }
-  return data as T;
+  return data;
 }
 
 export const ragApi = {
@@ -215,11 +415,13 @@ export const ragApi = {
   },
 
   async bootstrap(): Promise<BootstrapPayload> {
-    const res = await apiFetch<BootstrapPayload>('/api/workspace/bootstrap');
-    if (res.workspaceToken) {
-      setWorkspaceCapToken(res.workspaceId, res.workspaceToken);
+    const data = validateBootstrapPayload(
+      await apiFetch<BootstrapPayload>('/api/workspace/bootstrap')
+    );
+    if (data.workspaceToken) {
+      setWorkspaceCapToken(data.workspaceId, data.workspaceToken);
     }
-    return res;
+    return data;
   },
 
   loadSampleDocs(): Promise<{
@@ -315,27 +517,45 @@ export const ragApi = {
       history?: Array<{ question: string; answer: string }>;
       signal?: AbortSignal;
     },
-    onEvent: (event: StreamAskClientEvent) => void
+    onEvent: (event: StreamAskClientEvent) => void,
+    allowCapRecovery = true
   ): Promise<void> {
+    const wsId = getOrCreateWorkspaceId();
+    const hadCapToken = Boolean(getWorkspaceCapToken(wsId));
     const headers = buildAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch('/api/ask/stream', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        question: params.question,
-        retrievalMode: params.retrievalMode,
-        documentIds: params.documentIds,
-        history: params.history,
-      }),
-      signal: params.signal,
-    });
+    const res = await performFetch(
+      '/api/ask/stream',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          question: params.question,
+          retrievalMode: params.retrievalMode,
+          documentIds: params.documentIds,
+          history: params.history,
+        }),
+        signal: params.signal,
+      },
+      headers
+    );
 
     if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      throw new ApiError(
-        (errJson as { error?: string }).error || `Stream failed with HTTP ${res.status}`,
-        res.status
-      );
+      try {
+        await parseApiResponse<never>(res);
+      } catch (err) {
+        if (
+          allowCapRecovery &&
+          err instanceof ApiError &&
+          err.statusCode === 403 &&
+          err.category === 'capability_stale' &&
+          hadCapToken &&
+          !getAuthToken()
+        ) {
+          clearWorkspaceCapToken(wsId);
+          await ragApi.bootstrap();
+          return ragApi.askStream(params, onEvent, false);
+        }
+        throw err;
+      }
     }
 
     if (!res.body) {

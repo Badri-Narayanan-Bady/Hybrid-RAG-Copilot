@@ -21,10 +21,12 @@ import { EXPANDED_100_EVALUATION_DATASET } from './expandedEvalData';
 import {
   atomicWriteFileSync,
   exportWorkspaceBackup,
+  initializeWorkspace,
   loadWorkspace,
   restoreWorkspaceBackup,
   saveModelIsolatedVectorStore,
   saveWorkspace,
+  StorageUnavailableError,
   withWorkspaceLock,
 } from './workspaceStore';
 import {
@@ -352,3 +354,103 @@ test('local ONNX neural cross-encoder and 384-d MiniLM embeddings score relevant
   assert.equal(emb.dimension, 384);
   assert.equal(emb.embeddings.length, 2);
 });
+
+test('concurrent initializeWorkspace is idempotent, creates durable baseline files, and succeeds with zero LLM keys', async () => {
+  const wsId = 'test_ws_concurrent_init_05';
+  cleanupTestWorkspace(wsId);
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevOllama = process.env.OLLAMA_BASE_URL;
+  const prevHf = process.env.HF_API_TOKEN;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.OLLAMA_BASE_URL;
+  delete process.env.HF_API_TOKEN;
+
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => initializeWorkspace(wsId))
+    );
+    assert.equal(results.length, 10);
+    assert.ok(results.every((r) => r.workspaceId === wsId && r.lifecycleState === 'READY'));
+
+    const wsDir = path.resolve(process.cwd(), 'storage', 'workspaces', wsId);
+    for (const fileName of ['manifest.json', 'settings.json', 'chunks.json', 'bm25.json', 'acl.json']) {
+      assert.ok(fs.existsSync(path.join(wsDir, fileName)), `Expected ${fileName} to be persisted`);
+    }
+
+    const status = await getProviderAndIndexStatus(wsId);
+    assert.equal(status.workspaceLifecycle?.state, 'READY');
+    assert.equal(status.storageHealth?.writable, true);
+  } finally {
+    if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+    if (prevOllama !== undefined) process.env.OLLAMA_BASE_URL = prevOllama;
+    if (prevHf !== undefined) process.env.HF_API_TOKEN = prevHf;
+    cleanupTestWorkspace(wsId);
+  }
+});
+
+test('workspace corruption recovery quarantines corrupt bm25/settings/manifest and preserves stored raw documents', async () => {
+  const wsId = 'test_ws_corrupt_recovery_06';
+  cleanupTestWorkspace(wsId);
+  try {
+    await ingestDocumentsIntoWorkspace(wsId, [
+      {
+        filename: 'resilience_policy.md',
+        buffer: Buffer.from('# Resilience Policy\nValve XV-19 must stay closed during purge cycle P2.'),
+      },
+    ]);
+
+    const wsDir = path.resolve(process.cwd(), 'storage', 'workspaces', wsId);
+    // Corrupt bm25.json and settings.json
+    fs.writeFileSync(path.join(wsDir, 'bm25.json'), '{broken-json', 'utf-8');
+    fs.writeFileSync(path.join(wsDir, 'settings.json'), '{broken-settings', 'utf-8');
+
+    const recovered = await initializeWorkspace(wsId);
+    assert.equal(recovered.manifest.documents.length, 1);
+    assert.ok((recovered.recoveredArtifacts?.length ?? 0) >= 2);
+    assert.ok(recovered.bm25Index.search('XV-19 purge', 5).length > 0, 'BM25 index should be reconstructed from chunks');
+
+    const filesAfter = fs.readdirSync(wsDir);
+    assert.ok(filesAfter.some((f) => f.startsWith('bm25.json.corrupt.')));
+    assert.ok(filesAfter.some((f) => f.startsWith('settings.json.corrupt.')));
+
+    // Corrupt manifest.json -> should quarantine cleanly and preserve documents dir
+    fs.writeFileSync(path.join(wsDir, 'manifest.json'), '{broken-manifest', 'utf-8');
+    const degraded = loadWorkspace(wsId);
+    assert.equal(degraded.compatible, false);
+    assert.equal(degraded.lifecycleState, 'DEGRADED');
+    assert.ok(fs.readdirSync(path.join(wsDir, 'documents')).length === 1);
+  } finally {
+    cleanupTestWorkspace(wsId);
+  }
+});
+
+test('unwritable storage root surfaces StorageUnavailableError and HTTP 503 decision cleanly', async () => {
+  const prevRoot = process.env.WORKSPACE_STORAGE_ROOT;
+  const tmpBlocked = path.resolve(process.cwd(), 'storage', 'workspaces', '_test_unwritable_file');
+  fs.mkdirSync(path.dirname(tmpBlocked), { recursive: true });
+  // Point WORKSPACE_STORAGE_ROOT at a regular file so mkdir/write probe fails deterministically (even under root)
+  fs.writeFileSync(tmpBlocked, 'not-a-directory', 'utf-8');
+  process.env.WORKSPACE_STORAGE_ROOT = tmpBlocked;
+
+  try {
+    await assert.rejects(
+      () => initializeWorkspace('unwritable_ws_01'),
+      (err: unknown) => err instanceof StorageUnavailableError
+    );
+    const decision = authorizeWorkspaceRequest({
+      workspaceId: 'unwritable_ws_01',
+      authUser: null,
+      action: 'read',
+    });
+    assert.equal(decision.allowed, false);
+    assert.equal(decision.statusCode, 503);
+  } finally {
+    if (prevRoot === undefined) {
+      delete process.env.WORKSPACE_STORAGE_ROOT;
+    } else {
+      process.env.WORKSPACE_STORAGE_ROOT = prevRoot;
+    }
+    if (fs.existsSync(tmpBlocked)) fs.unlinkSync(tmpBlocked);
+  }
+});
+

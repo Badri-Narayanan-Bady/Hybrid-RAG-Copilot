@@ -57,6 +57,7 @@ import {
   appendWorkspaceActivity,
   clearIncompatibleVectorIndexes,
   deleteRawDocumentBytes,
+  getStorageDiagnostics,
   INDEX_SCHEMA_VERSION,
   LoadedWorkspace,
   loadModelIsolatedVectorStore,
@@ -1519,9 +1520,10 @@ export async function streamAskDocuments(params: {
 }
 
 export async function getProviderAndIndexStatus(
-  workspaceId: string
+  workspaceId: string,
+  preloadedWs?: LoadedWorkspace
 ): Promise<ProviderStatus> {
-  const ws = loadWorkspace(workspaceId);
+  const ws = preloadedWs ?? loadWorkspace(workspaceId);
   const provider = await detectProviderStatus();
 
   const chunkConfigChanged =
@@ -1568,6 +1570,12 @@ export async function getProviderAndIndexStatus(
       needsRebuild,
       rebuildReason,
     },
+    workspaceLifecycle: {
+      state: ws.lifecycleState,
+      message: ws.lifecycleMessage,
+      recoveredArtifacts: ws.recoveredArtifacts,
+    },
+    storageHealth: getStorageDiagnostics(),
   };
 }
 

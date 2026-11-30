@@ -7,6 +7,8 @@ import {
   getWorkspaceAcl,
   saveWorkspaceAcl,
   sanitizeWorkspaceId,
+  StorageUnavailableError,
+  verifyStorageHealth,
   workspaceExists,
 } from './workspaceStore';
 
@@ -64,6 +66,11 @@ function loadAuthStore(): AuthStoreFile {
         : [],
     };
   } catch {
+    try {
+      fs.renameSync(filePath, `${filePath}.corrupt.${Date.now()}`);
+    } catch {
+      // ignore quarantine error
+    }
     return { users: [], revokedJtis: [] };
   }
 }
@@ -305,7 +312,7 @@ export function authorizeWorkspaceRequest(params: {
   authUser: AuthSessionUser | null;
   workspaceCapToken?: string | null;
   action: 'read' | 'write' | 'delete' | 'admin';
-}): { allowed: boolean; statusCode: 200 | 401 | 403; reason?: string } {
+}): { allowed: boolean; statusCode: 200 | 401 | 403 | 503; reason?: string } {
   const safeId = sanitizeWorkspaceId(params.workspaceId);
 
   if (isAuthRequired() && !params.authUser) {
@@ -316,8 +323,33 @@ export function authorizeWorkspaceRequest(params: {
     };
   }
 
-  const existed = workspaceExists(safeId);
-  const acl = getWorkspaceAcl(safeId);
+  let existed = false;
+  let acl: ReturnType<typeof getWorkspaceAcl>;
+  try {
+    const storageHealth = verifyStorageHealth();
+    if (!storageHealth.writable) {
+      return {
+        allowed: false,
+        statusCode: 503,
+        reason: `Persistent workspace storage is currently unavailable (${storageHealth.reason || 'unwritable'}).`,
+      };
+    }
+    existed = workspaceExists(safeId);
+    acl = getWorkspaceAcl(safeId, false);
+  } catch (err) {
+    if (err instanceof StorageUnavailableError) {
+      return {
+        allowed: false,
+        statusCode: 503,
+        reason: err.message,
+      };
+    }
+    return {
+      allowed: false,
+      statusCode: 503,
+      reason: err instanceof Error ? err.message : 'Workspace storage is temporarily unavailable.',
+    };
+  }
 
   if (params.authUser) {
     if (params.authUser.role === 'readonly' && params.action !== 'read') {
