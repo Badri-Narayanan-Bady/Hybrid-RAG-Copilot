@@ -226,7 +226,8 @@ test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir stor
     rewrites?: Array<{ source: string; destination: string }>;
     functions?: Record<string, { excludeFiles?: string; includeFiles?: string }>;
   };
-  assert.ok(vercelJson.functions?.['api/index.mjs'], 'vercel.json must configure api/index.mjs');
+  assert.ok(vercelJson.functions?.['api/index.js'], 'vercel.json must configure api/index.js');
+  assert.ok(fs.existsSync(path.resolve(process.cwd(), 'api', 'index.js')), 'api/index.js must exist in source');
   assert.ok(
     vercelJson.rewrites?.some(
       (r) => r.source === '/api/(.*)' && r.destination === '/api/index?__vercel_path=$1'

@@ -3,10 +3,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.mjs": {
+    "api/index.js": {
       "maxDuration": 60,
       "memory": 1024,
-      "includeFiles": "node_modules/pdfjs-dist/legacy/build/**",
+      "includeFiles": "{server/dist-api/index.mjs,node_modules/pdfjs-dist/legacy/build/**}",
       "excludeFiles": "{node_modules/onnxruntime-node/**,node_modules/onnxruntime-web/**,node_modules/@huggingface/transformers/**,node_modules/@img/**,node_modules/vite/**,node_modules/@vitejs/**,node_modules/@rolldown/**,node_modules/esbuild/**,node_modules/@esbuild/**,node_modules/typescript/**,node_modules/@typescript/**,node_modules/tsx/**,node_modules/rollup/**,node_modules/lightningcss*/**,node_modules/driver.js/**,node_modules/bootstrap/**,node_modules/lucide-react/**,node_modules/motion/**,node_modules/framer-motion/**,node_modules/react-bootstrap/**,node_modules/tailwindcss/**,node_modules/@tailwindcss/**,test-artifacts/**,storage/**}"
     }
   },
