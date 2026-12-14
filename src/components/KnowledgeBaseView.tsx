@@ -203,7 +203,11 @@ export function KnowledgeBaseView({
             role="button"
             tabIndex={0}
             aria-label="Upload PDF or Markdown documents"
-            onClick={() => !isBusy && fileInputRef.current?.click()}
+            onClick={(e) => {
+              if (e.target !== fileInputRef.current && !isBusy) {
+                fileInputRef.current?.click();
+              }
+            }}
             onKeyDown={(e) => {
               if ((e.key === 'Enter' || e.key === ' ') && !isBusy) {
                 e.preventDefault();
@@ -227,6 +231,7 @@ export function KnowledgeBaseView({
               accept=".pdf,.md,.markdown"
               multiple
               className="d-none"
+              onClick={(e) => e.stopPropagation()}
               onChange={(e) => {
                 void handleFiles(e.target.files);
                 e.target.value = '';

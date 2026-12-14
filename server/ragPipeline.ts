@@ -1128,6 +1128,27 @@ function buildEmptyCorpusResponse(
   };
 }
 
+const ANAPHORIC_FOLLOWUP_RE =
+  /\b(it|its|that|this|they|them|their|those|these|same|above|previous|former|latter|instead|else|otherwise)\b/i;
+
+const ELLIPTICAL_CONTINUATION_RE = /^(and|or|also|what about|how about)\b/i;
+
+export function buildContextualRetrievalQuery(
+  question: string,
+  history?: Array<{ question: string; answer: string }>
+): string {
+  const lastQuestion = history?.slice(-1)[0]?.question?.trim();
+  if (!lastQuestion) return question;
+
+  const trimmed = question.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const hasAnaphora = ANAPHORIC_FOLLOWUP_RE.test(trimmed);
+  const isEllipticalFollowUp =
+    words.length <= 2 || (words.length <= 6 && ELLIPTICAL_CONTINUATION_RE.test(trimmed));
+
+  return hasAnaphora || isEllipticalFollowUp ? `${trimmed} ${lastQuestion}` : question;
+}
+
 export async function askDocuments(params: {
   workspaceId: string;
   question: string;
@@ -1146,11 +1167,7 @@ export async function askDocuments(params: {
     return buildEmptyCorpusResponse(mode, provider, ws, totalStart);
   }
 
-  const lastQuestion = params.history?.slice(-1)[0]?.question;
-  const retrievalQuery =
-    lastQuestion && params.question.trim().split(/\s+/).length <= 7
-      ? `${params.question} ${lastQuestion}`
-      : params.question;
+  const retrievalQuery = buildContextualRetrievalQuery(params.question, params.history);
 
   const retrieval = await executeRetrievalStrategy({
     ws,
@@ -1319,11 +1336,7 @@ export async function streamAskDocuments(params: {
           : 'Searching dense vector and Okapi BM25 sparse indexes...',
   });
 
-  const lastQuestion = params.history?.slice(-1)[0]?.question;
-  const retrievalQuery =
-    lastQuestion && params.question.trim().split(/\s+/).length <= 7
-      ? `${params.question} ${lastQuestion}`
-      : params.question;
+  const retrievalQuery = buildContextualRetrievalQuery(params.question, params.history);
 
   const retrieval = await executeRetrievalStrategy({
     ws,

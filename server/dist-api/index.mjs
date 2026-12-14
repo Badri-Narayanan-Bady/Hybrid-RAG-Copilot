@@ -2141,15 +2141,21 @@ async function loadTransformersModule() {
     throw new Error("Local Hugging Face ONNX models are disabled in this runtime.");
   }
   if (!transformersModulePromise) {
-    transformersModulePromise = import("@huggingface/transformers").then((mod) => {
-      const cacheDir = process.env.HF_LOCAL_CACHE_DIR?.trim();
-      if (cacheDir) {
-        mod.env.cacheDir = path4.resolve(cacheDir);
-      } else if (isServerlessRuntime()) {
-        mod.env.cacheDir = path4.join(os2.tmpdir(), "hf-cache");
+    const pkgName = ["@huggingface", "transformers"].join("/");
+    transformersModulePromise = import(
+      /* @vite-ignore */
+      pkgName
+    ).then(
+      (mod) => {
+        const cacheDir = process.env.HF_LOCAL_CACHE_DIR?.trim();
+        if (cacheDir) {
+          mod.env.cacheDir = path4.resolve(cacheDir);
+        } else if (isServerlessRuntime()) {
+          mod.env.cacheDir = path4.join(os2.tmpdir(), "hf-cache");
+        }
+        return mod;
       }
-      return mod;
-    });
+    );
   }
   return transformersModulePromise;
 }
@@ -6436,6 +6442,17 @@ function buildEmptyCorpusResponse(mode, provider, ws, totalStart) {
     suggestedFollowUpTerms: ["Upload a PDF or Markdown manual", "Load the sample knowledge base"]
   };
 }
+var ANAPHORIC_FOLLOWUP_RE = /\b(it|its|that|this|they|them|their|those|these|same|above|previous|former|latter|instead|else|otherwise)\b/i;
+var ELLIPTICAL_PREFIX_RE = /^(and|or|also|what about|how about|why|when|where|which)\b/i;
+function buildContextualRetrievalQuery(question, history) {
+  const lastQuestion = history?.slice(-1)[0]?.question?.trim();
+  if (!lastQuestion) return question;
+  const trimmed = question.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const hasAnaphora = ANAPHORIC_FOLLOWUP_RE.test(trimmed);
+  const isEllipticalFollowUp = words.length <= 3 && (words.length <= 2 || ELLIPTICAL_PREFIX_RE.test(trimmed));
+  return hasAnaphora || isEllipticalFollowUp ? `${trimmed} ${lastQuestion}` : question;
+}
 async function askDocuments(params) {
   const totalStart = performance.now();
   const ws = loadWorkspace(params.workspaceId);
@@ -6445,8 +6462,7 @@ async function askDocuments(params) {
   if (ws.chunks.length === 0) {
     return buildEmptyCorpusResponse(mode, provider, ws, totalStart);
   }
-  const lastQuestion = params.history?.slice(-1)[0]?.question;
-  const retrievalQuery = lastQuestion && params.question.trim().split(/\s+/).length <= 7 ? `${params.question} ${lastQuestion}` : params.question;
+  const retrievalQuery = buildContextualRetrievalQuery(params.question, params.history);
   const retrieval = await executeRetrievalStrategy({
     ws,
     query: retrievalQuery,
@@ -6583,8 +6599,7 @@ async function streamAskDocuments(params) {
     stage: "searching",
     detail: mode === "dense" ? "Searching dense vector index..." : mode === "bm25" ? "Searching sparse Okapi BM25 index..." : "Searching dense vector and Okapi BM25 sparse indexes..."
   });
-  const lastQuestion = params.history?.slice(-1)[0]?.question;
-  const retrievalQuery = lastQuestion && params.question.trim().split(/\s+/).length <= 7 ? `${params.question} ${lastQuestion}` : params.question;
+  const retrievalQuery = buildContextualRetrievalQuery(params.question, params.history);
   const retrieval = await executeRetrievalStrategy({
     ws,
     query: retrievalQuery,

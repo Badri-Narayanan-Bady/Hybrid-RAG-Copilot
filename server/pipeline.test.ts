@@ -5,6 +5,7 @@ import test from 'node:test';
 import { parsePdfBuffer } from './pdfParser';
 import {
   askDocuments,
+  buildContextualRetrievalQuery,
   deleteDocumentFromWorkspace,
   executeRetrievalStrategy,
   getDocumentChunks,
@@ -453,4 +454,26 @@ test('unwritable storage root surfaces StorageUnavailableError and HTTP 503 deci
     if (fs.existsSync(tmpBlocked)) fs.unlinkSync(tmpBlocked);
   }
 });
+
+test('buildContextualRetrievalQuery avoids polluting standalone questions while expanding anaphoric follow-ups', () => {
+  const history = [
+    {
+      question: 'What is the grounding resistance limit for NX-9000?',
+      answer: 'Earth resistance must not exceed 1.5 ohms.',
+    },
+  ];
+  assert.equal(
+    buildContextualRetrievalQuery('What is the API token rotation period?', history),
+    'What is the API token rotation period?'
+  );
+  assert.equal(
+    buildContextualRetrievalQuery('How do you verify it?', history),
+    'How do you verify it? What is the grounding resistance limit for NX-9000?'
+  );
+  assert.equal(
+    buildContextualRetrievalQuery('What about 6 GHz?', history),
+    'What about 6 GHz? What is the grounding resistance limit for NX-9000?'
+  );
+});
+
 
