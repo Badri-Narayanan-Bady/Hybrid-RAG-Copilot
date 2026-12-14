@@ -203,3 +203,168 @@ test('workspace bootstrap endpoint is idempotent under concurrent calls, support
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir storage, keeps cap tokens valid across cold instances, and serves sample PDF + SSE', async () => {
+  const {
+    default: vercelHandler,
+    normalizeVercelRequestUrl,
+    resetServerlessAppCacheForTests,
+  } = await import('./vercelHandler.ts');
+
+  assert.equal(
+    normalizeVercelRequestUrl('/api/index?__vercel_path=workspace/bootstrap'),
+    '/api/workspace/bootstrap'
+  );
+  assert.equal(
+    normalizeVercelRequestUrl('/api/index?__vercel_path=benchmarks/export&format=csv&workspaceId=ws_abc12345'),
+    '/api/benchmarks/export?format=csv&workspaceId=ws_abc12345'
+  );
+  assert.equal(normalizeVercelRequestUrl('/api/index'), '/api');
+  assert.equal(normalizeVercelRequestUrl('/api/health/ready'), '/api/health/ready');
+
+  const vercelJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf-8')) as {
+    rewrites?: Array<{ source: string; destination: string }>;
+    functions?: Record<string, { excludeFiles?: string; includeFiles?: string }>;
+  };
+  assert.ok(vercelJson.functions?.['api/index.mjs'], 'vercel.json must configure api/index.mjs');
+  assert.ok(
+    vercelJson.rewrites?.some(
+      (r) => r.source === '/api/(.*)' && r.destination === '/api/index?__vercel_path=$1'
+    ),
+    'vercel.json must rewrite /api/(.*) to /api/index?__vercel_path=$1'
+  );
+
+  const savedEnv = {
+    VERCEL: process.env.VERCEL,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID,
+    VERCEL_DEPLOYMENT_ID: process.env.VERCEL_DEPLOYMENT_ID,
+    WORKSPACE_STORAGE_ROOT: process.env.WORKSPACE_STORAGE_ROOT,
+    LOCAL_MODELS_DISABLED: process.env.LOCAL_MODELS_DISABLED,
+    AUTH_SESSION_SECRET: process.env.AUTH_SESSION_SECRET,
+  };
+
+  process.env.VERCEL = '1';
+  process.env.VERCEL_ENV = 'production';
+  process.env.VERCEL_PROJECT_ID = 'prj_hybrid_rag_test';
+  process.env.VERCEL_DEPLOYMENT_ID = 'dpl_hybrid_rag_test_001';
+  delete process.env.WORKSPACE_STORAGE_ROOT;
+  delete process.env.LOCAL_MODELS_DISABLED;
+  delete process.env.AUTH_SESSION_SECRET;
+  resetServerlessAppCacheForTests();
+
+  const wsId = `ws_vercel_${Date.now()}`;
+  const server = http.createServer((req, res) => {
+    void vercelHandler(req, res).catch((err) => {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.end(err instanceof Error ? err.message : 'Serverless handler error');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    throw new Error('Failed to start Vercel simulation server.');
+  }
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Rewritten readiness route succeeds and discloses ephemeral /tmp storage
+    const readyRes = await fetch(`${baseUrl}/api/index?__vercel_path=health/ready`);
+    assert.equal(readyRes.status, 200);
+    const readyBody = (await readyRes.json()) as {
+      ready: boolean;
+      storageWritable: boolean;
+      durableWarning: string | null;
+      localModels: { disabled: boolean };
+    };
+    assert.equal(readyBody.ready, true);
+    assert.equal(readyBody.storageWritable, true);
+    assert.equal(readyBody.localModels.disabled, true);
+    assert.match(readyBody.durableWarning || '', /\/tmp/i);
+
+    // 2. Rewritten workspace bootstrap succeeds cleanly
+    const bootRes = await fetch(`${baseUrl}/api/index?__vercel_path=workspace/bootstrap`, {
+      headers: { 'x-workspace-id': wsId },
+    });
+    assert.equal(bootRes.status, 200);
+    const bootBody = (await bootRes.json()) as {
+      workspaceId: string;
+      workspaceToken: string;
+      storageHealth: { writable: boolean; durableWarning: string | null };
+    };
+    assert.equal(bootBody.workspaceId, wsId);
+    assert.equal(bootBody.storageHealth.writable, true);
+    assert.ok(bootBody.workspaceToken.startsWith(`wsc.${wsId}.`));
+
+    // 3. Simulate a cold second serverless container; cap token from instance 1 must still verify!
+    resetServerlessAppCacheForTests();
+
+    const sampleRes = await fetch(`${baseUrl}/api/index?__vercel_path=documents/sample`, {
+      method: 'POST',
+      headers: {
+        'x-workspace-id': wsId,
+        'x-workspace-token': bootBody.workspaceToken,
+      },
+    });
+    assert.equal(sampleRes.status, 200);
+    const sampleBody = (await sampleRes.json()) as {
+      documents: Array<{ documentName: string; documentType: string }>;
+    };
+    assert.ok(sampleBody.documents.some((d) => d.documentType === 'pdf'));
+    assert.ok(sampleBody.documents.some((d) => d.documentType === 'md'));
+
+    // 4. Tampered capability token is still rejected cleanly with 403 STALE_WORKSPACE_TOKEN
+    const badTokenRes = await fetch(`${baseUrl}/api/index?__vercel_path=workspace/bootstrap`, {
+      headers: {
+        'x-workspace-id': wsId,
+        'x-workspace-token': `wsc.${wsId}.tampered_signature`,
+      },
+    });
+    assert.equal(badTokenRes.status, 403);
+    const badTokenBody = (await badTokenRes.json()) as { code: string };
+    assert.equal(badTokenBody.code, 'STALE_WORKSPACE_TOKEN');
+
+    // 5. Rewritten SSE streaming endpoint works cleanly
+    const streamRes = await fetch(`${baseUrl}/api/index?__vercel_path=ask/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-workspace-id': wsId,
+        'x-workspace-token': bootBody.workspaceToken,
+      },
+      body: JSON.stringify({
+        question: 'What is the maximum lockout threshold?',
+        retrievalMode: 'hybrid_reranked',
+      }),
+    });
+    assert.equal(streamRes.status, 200);
+    assert.match(streamRes.headers.get('content-type') || '', /text\/event-stream/);
+    const sseText = await streamRes.text();
+    assert.match(sseText, /"type":"evidence"/);
+    assert.match(sseText, /"type":"complete"/);
+
+    // 6. Unknown rewritten /api route returns structured JSON 404
+    const notFoundRes = await fetch(`${baseUrl}/api/index?__vercel_path=does/not/exist`);
+    assert.equal(notFoundRes.status, 404);
+    const notFoundBody = (await notFoundRes.json()) as { code: string };
+    assert.equal(notFoundBody.code, 'NOT_FOUND');
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.closeAllConnections?.();
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    resetServerlessAppCacheForTests();
+    const tmpWsDir = path.join(os.tmpdir(), 'hybrid-rag-workspaces', wsId);
+    fs.rmSync(tmpWsDir, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) {
+        delete process.env[k];
+      } else {
+        process.env[k] = v;
+      }
+    }
+  }
+});
+

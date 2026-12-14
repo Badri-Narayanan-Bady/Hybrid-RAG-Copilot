@@ -40,7 +40,22 @@ interface AuthStoreFile {
 const EPHEMERAL_RUNTIME_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
-  return process.env.AUTH_SESSION_SECRET?.trim() || EPHEMERAL_RUNTIME_SECRET;
+  const configured = process.env.AUTH_SESSION_SECRET?.trim();
+  if (configured) return configured;
+
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    const entropySeed = [
+      process.env.VERCEL_PROJECT_ID || '',
+      process.env.VERCEL_ORG_ID || '',
+      process.env.VERCEL_DEPLOYMENT_ID || '',
+      process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '',
+      process.env.GEMINI_API_KEY || '',
+      'hybrid-rag-copilot-vercel-cap-v1',
+    ].join('|');
+    return crypto.createHash('sha256').update(entropySeed).digest('hex');
+  }
+
+  return EPHEMERAL_RUNTIME_SECRET;
 }
 
 export function isAuthRequired(): boolean {

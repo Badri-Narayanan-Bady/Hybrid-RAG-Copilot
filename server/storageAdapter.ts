@@ -82,17 +82,27 @@ export class LocalDurableStorageAdapter implements WorkspaceStorageAdapter {
 
   getDiagnostics(): StorageHealthDiagnostics {
     const health = this.verifyHealth();
+    const hasCustomRoot = Boolean(process.env.WORKSPACE_STORAGE_ROOT?.trim());
+    const isEphemeralServerless =
+      Boolean(
+        process.env.VERCEL ||
+          process.env.VERCEL_ENV ||
+          process.env.AWS_LAMBDA_FUNCTION_NAME ||
+          process.env.FUNCTION_TARGET
+      ) && !hasCustomRoot;
     const isEphemeralCloudRun =
       Boolean(process.env.K_SERVICE) &&
       process.env.WORKSPACE_VOLUME_DURABLE !== 'true' &&
-      !process.env.WORKSPACE_STORAGE_ROOT?.trim();
+      !hasCustomRoot;
 
     return {
       adapter: this.adapterName,
       writable: health.writable,
-      durableWarning: isEphemeralCloudRun
-        ? 'Running on Cloud Run container overlay filesystem without a mounted persistent volume; workspace data survives process restarts within an instance but is reset on revision redeploys unless WORKSPACE_STORAGE_ROOT points to a persistent mount or workspace backups are exported.'
-        : null,
+      durableWarning: isEphemeralServerless
+        ? 'Running in a stateless serverless runtime using ephemeral /tmp workspace storage; workspace data persists only within a warm function instance. Export a Workspace Backup JSON to preserve or restore documents across cold starts.'
+        : isEphemeralCloudRun
+          ? 'Running on Cloud Run container overlay filesystem without a mounted persistent volume; workspace data survives process restarts within an instance but is reset on revision redeploys unless WORKSPACE_STORAGE_ROOT points to a persistent mount or workspace backups are exported.'
+          : null,
     };
   }
 

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { BM25Index, type BM25SerializedIndex } from '../src/rag/bm25.ts';
 import { DEFAULT_CHUNKER_CONFIG } from '../src/rag/chunker.ts';
@@ -37,9 +38,43 @@ export class NotFoundError extends Error {
   }
 }
 
+function isDirectoryWritableSync(dirPath: string): boolean {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+    const probe = path.join(dirPath, `.write_probe_${process.pid}_${crypto.randomBytes(3).toString('hex')}`);
+    fs.writeFileSync(probe, 'ok', 'utf-8');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isServerlessEphemeralRuntime(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.FUNCTION_TARGET
+  );
+}
+
 export function getStorageRoot(): string {
   const custom = process.env.WORKSPACE_STORAGE_ROOT?.trim();
-  return custom ? path.resolve(custom) : path.resolve(process.cwd(), 'storage', 'workspaces');
+  if (custom) {
+    return path.resolve(custom);
+  }
+  if (isServerlessEphemeralRuntime()) {
+    return path.join(os.tmpdir(), 'hybrid-rag-workspaces');
+  }
+  const cwdStorage = path.resolve(process.cwd(), 'storage', 'workspaces');
+  if (!isDirectoryWritableSync(cwdStorage)) {
+    const tmpFallback = path.join(os.tmpdir(), 'hybrid-rag-workspaces');
+    if (isDirectoryWritableSync(tmpFallback)) {
+      return tmpFallback;
+    }
+  }
+  return cwdStorage;
 }
 
 export const storageAdapter: WorkspaceStorageAdapter = new LocalDurableStorageAdapter(getStorageRoot);

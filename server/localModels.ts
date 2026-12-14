@@ -1,9 +1,4 @@
-import {
-  AutoModelForSequenceClassification,
-  AutoTokenizer,
-  env as transformersEnv,
-  pipeline,
-} from '@huggingface/transformers';
+import os from 'os';
 import path from 'path';
 import { sanitizeEvidencePassage } from '../src/rag/citationValidator.ts';
 
@@ -11,13 +6,40 @@ export const DEFAULT_LOCAL_CROSS_ENCODER_MODEL = 'Xenova/ms-marco-MiniLM-L-6-v2'
 export const DEFAULT_LOCAL_EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const LOCAL_EMBED_ENGINE_KEY = 'local-minilm-l6-v2';
 
-// Configure HuggingFace Transformers cache directory deterministically
-if (process.env.HF_LOCAL_CACHE_DIR?.trim()) {
-  transformersEnv.cacheDir = path.resolve(process.env.HF_LOCAL_CACHE_DIR.trim());
+type TransformersModule = typeof import('@huggingface/transformers');
+let transformersModulePromise: Promise<TransformersModule> | null = null;
+
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.FUNCTION_TARGET
+  );
 }
 
 export function isLocalModelsDisabled(): boolean {
-  return process.env.LOCAL_MODELS_DISABLED === 'true';
+  if (process.env.LOCAL_MODELS_DISABLED === 'true') return true;
+  if (process.env.LOCAL_MODELS_DISABLED === 'false') return false;
+  return isServerlessRuntime();
+}
+
+async function loadTransformersModule(): Promise<TransformersModule> {
+  if (isLocalModelsDisabled()) {
+    throw new Error('Local Hugging Face ONNX models are disabled in this runtime.');
+  }
+  if (!transformersModulePromise) {
+    transformersModulePromise = import('@huggingface/transformers').then((mod) => {
+      const cacheDir = process.env.HF_LOCAL_CACHE_DIR?.trim();
+      if (cacheDir) {
+        mod.env.cacheDir = path.resolve(cacheDir);
+      } else if (isServerlessRuntime()) {
+        mod.env.cacheDir = path.join(os.tmpdir(), 'hf-cache');
+      }
+      return mod;
+    });
+  }
+  return transformersModulePromise;
 }
 
 export function getLocalCrossEncoderModelId(): string {
@@ -74,12 +96,13 @@ export function getLocalModelRuntimeState() {
 
 async function getCrossEncoderBundle(): Promise<CrossEncoderBundle> {
   if (isLocalModelsDisabled()) {
-    throw new Error('Local Hugging Face ONNX models disabled via LOCAL_MODELS_DISABLED=true.');
+    throw new Error('Local Hugging Face ONNX models disabled in this runtime.');
   }
   const modelId = getLocalCrossEncoderModelId();
   if (!crossEncoderPromise) {
     crossEncoderPromise = (async () => {
       try {
+        const { AutoTokenizer, AutoModelForSequenceClassification } = await loadTransformersModule();
         const dtype = (process.env.LOCAL_MODEL_DTYPE?.trim() || 'q8') as 'q8' | 'fp32';
         const [tokenizer, model] = await Promise.all([
           AutoTokenizer.from_pretrained(modelId),
@@ -101,12 +124,13 @@ async function getCrossEncoderBundle(): Promise<CrossEncoderBundle> {
 
 async function getEmbeddingPipeline() {
   if (isLocalModelsDisabled()) {
-    throw new Error('Local Hugging Face ONNX models disabled via LOCAL_MODELS_DISABLED=true.');
+    throw new Error('Local Hugging Face ONNX models disabled in this runtime.');
   }
   const modelId = getLocalEmbedModelId();
   if (!embedPipelinePromise) {
     embedPipelinePromise = (async () => {
       try {
+        const { pipeline } = await loadTransformersModule();
         const dtype = (process.env.LOCAL_MODEL_DTYPE?.trim() || 'q8') as 'q8' | 'fp32';
         const extractor = await pipeline('feature-extraction', modelId, { dtype });
         embedPipelineReady = true;

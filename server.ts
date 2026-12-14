@@ -262,7 +262,7 @@ const FaithfulnessEvalSchema = z.object({
   expectedAbstention: z.boolean().nullable().optional(),
 });
 
-export async function createApp(options?: { forceProductionStatic?: boolean }) {
+export async function createApp(options?: { forceProductionStatic?: boolean; serverless?: boolean }) {
   const storageHealth = verifyStorageHealth();
   if (!storageHealth.writable) {
     emitStructuredLog({
@@ -390,8 +390,14 @@ export async function createApp(options?: { forceProductionStatic?: boolean }) {
       }
     }
 
+    const vercelHosts = [
+      process.env.VERCEL_URL?.trim(),
+      process.env.VERCEL_BRANCH_URL?.trim(),
+      process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim(),
+    ].filter((v): v is string => Boolean(v));
+
     const allowedHosts = new Set(
-      [hostHeader, forwardedHostHeader, appUrlHost].filter((v): v is string => Boolean(v))
+      [hostHeader, forwardedHostHeader, appUrlHost, ...vercelHosts].filter((v): v is string => Boolean(v))
     );
 
     const isSameOrigin = (() => {
@@ -1185,15 +1191,24 @@ export async function createApp(options?: { forceProductionStatic?: boolean }) {
     });
   });
 
+  const isServerless = Boolean(
+    options?.serverless ||
+      process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.FUNCTION_TARGET
+  );
   const distDir = path.resolve(process.cwd(), 'dist');
   const isNpmStart = process.env.npm_lifecycle_event === 'start';
   const isDevExplicit =
     !options?.forceProductionStatic &&
+    !isServerless &&
     !isNpmStart &&
     (process.env.NODE_ENV === 'development' || process.argv.includes('--dev'));
   const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
   const isProd =
     Boolean(options?.forceProductionStatic) ||
+    isServerless ||
     process.env.NODE_ENV === 'production' ||
     isNpmStart ||
     (!isDevExplicit && hasBuiltDist);
@@ -1208,13 +1223,14 @@ export async function createApp(options?: { forceProductionStatic?: boolean }) {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
+    const viteModuleName = ['vi', 'te'].join('');
+    const { createServer: createViteServer } = await import(/* @vite-ignore */ viteModuleName);
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (!isServerless) {
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api')) {
         next();
