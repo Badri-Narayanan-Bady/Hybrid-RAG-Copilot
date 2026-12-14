@@ -182,6 +182,15 @@ export function SettingsView({
           </span>
         </div>
 
+        {!status.generationAvailable && (
+          <Alert variant="warning" className="py-2.5 px-3 rounded-3 mb-3" style={{ fontSize: '0.8rem' }}>
+            <div className="fw-semibold mb-1">Production Setup: LLM Generation Currently Unavailable</div>
+            <div>
+              To enable grounded generative synthesis and streaming answers, set <code>GEMINI_API_KEY</code> (or <code>GOOGLE_API_KEY</code>) in your environment (for Vercel deployments: <strong>Project Settings → Environment Variables</strong>). Fast model <code>gemini-3.5-flash-lite</code> is used with automatic fallback. Hybrid dense retrieval, Okapi BM25, and local rerankers remain operational.
+            </div>
+          </Alert>
+        )}
+
         <Row className="g-3 mb-3">
           {status.supportedProviders.map((prov) => {
             const badge = getProviderBadgeMeta(prov.status, prov.configured);

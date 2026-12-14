@@ -1,3 +1,6 @@
+// server/vercelHandler.ts
+import "dotenv/config";
+
 // server.ts
 import "dotenv/config";
 import express from "express";
@@ -2567,12 +2570,43 @@ RESPONSE FORMAT:
 - Use concise, readable language.
 - Include a brief "Limitations:" statement when the evidence is incomplete.
 - Never provide a citation that does not correspond to a supplied evidence passage.`;
+var DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+var GEMINI_FALLBACK_MODELS = [
+  DEFAULT_GEMINI_MODEL,
+  "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen"
+].filter((m, i, arr) => arr.indexOf(m) === i);
+var activeWorkingGeminiModel = DEFAULT_GEMINI_MODEL;
 function getValidGeminiKey() {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key || key === "MY_GEMINI_API_KEY" || key.length < 10) {
-    return null;
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.GOOGLE_GENAI_API_KEY,
+    process.env.VITE_GEMINI_API_KEY,
+    process.env.VITE_GOOGLE_API_KEY
+  ];
+  for (const raw of candidates) {
+    const key = raw?.trim();
+    if (key && key !== "MY_GEMINI_API_KEY" && key.length >= 10) {
+      return key;
+    }
   }
-  return key;
+  return null;
+}
+function getValidHfToken() {
+  const candidates = [
+    process.env.HF_TOKEN,
+    process.env.HF_API_TOKEN,
+    process.env.HUGGINGFACE_TOKEN,
+    process.env.HUGGINGFACE_API_TOKEN
+  ];
+  for (const raw of candidates) {
+    const token = raw?.trim();
+    if (token && token.length >= 8) {
+      return token;
+    }
+  }
+  return null;
 }
 function getGeminiClient() {
   const apiKey = getValidGeminiKey();
@@ -2636,12 +2670,12 @@ function buildRerankerDescriptor(engine) {
       disclosure: `Genuine local CPU neural cross-encoder (${modelName}) jointly encoding (query, passage) pairs into calibrated sigmoid relevance logits.`
     };
   }
-  if (engine.startsWith("gemini-4-hydrogen")) {
+  if (engine.includes("joint-scorer") || engine.startsWith("gemini-")) {
     return {
       engine,
       mode: "llm_joint_scorer",
       isGenuineCrossEncoder: false,
-      disclosure: "Uses Gemini 4 Hydrogen joint passage relevance scoring blended (0.8 / 0.2) with deterministic lexical features \u2014 not a dedicated MS-MARCO cross-encoder model."
+      disclosure: "Uses Gemini LLM joint passage relevance scoring blended (0.8 / 0.2) with deterministic lexical features \u2014 not a dedicated MS-MARCO cross-encoder model."
     };
   }
   if (engine === "none") {
@@ -2664,7 +2698,7 @@ async function detectProviderStatus() {
   const preferredEmbed = (process.env.EMBEDDING_PROVIDER || "auto").toLowerCase();
   const preferredReranker = (process.env.RERANKER_PROVIDER || "local-cross-encoder").toLowerCase();
   const geminiKey = getValidGeminiKey();
-  const hfToken = process.env.HF_TOKEN?.trim() || null;
+  const hfToken = getValidHfToken();
   const hfRerankModel = process.env.HF_RERANK_MODEL?.trim() || null;
   const ollamaUrlRaw = process.env.OLLAMA_BASE_URL?.trim() || null;
   const ollamaModel = process.env.OLLAMA_MODEL?.trim() || "llama3.1:8b";
@@ -2675,7 +2709,11 @@ async function detectProviderStatus() {
   const ollamaRuntime = getProviderRuntimeRecord("ollama");
   const hfRuntime = getProviderRuntimeRecord("huggingface");
   const geminiCooldown = isProviderInHardCooldown("gemini");
-  const geminiStatus = !geminiKey ? "not_configured" : geminiCooldown.blocked ? geminiCooldown.state : geminiRuntime.status === "not_configured" ? "available" : geminiRuntime.status;
+  if (geminiCooldown.blocked && activeWorkingGeminiModel !== "gemini-3.5-flash-lite") {
+    activeWorkingGeminiModel = "gemini-3.5-flash-lite";
+  }
+  const currentGeminiModel = activeWorkingGeminiModel || DEFAULT_GEMINI_MODEL;
+  const geminiStatus = !geminiKey ? "not_configured" : geminiCooldown.blocked && currentGeminiModel === "gemini-4-hydrogen" ? geminiCooldown.state : geminiRuntime.status === "not_configured" ? "available" : geminiRuntime.status === "rate_limited" && currentGeminiModel !== "gemini-4-hydrogen" ? "available" : geminiRuntime.status;
   const ollamaStatus = !ollamaUrlRaw ? "not_configured" : ollamaCheck.ssrfError ? "auth_failure" : ollamaCheck.reachable ? "available" : ollamaRuntime.status === "not_configured" ? "unavailable" : ollamaRuntime.status;
   const hfCooldown = isProviderInHardCooldown("huggingface");
   const hfStatus = !hfToken ? "not_configured" : hfCooldown.blocked ? hfCooldown.state : hfRuntime.status === "not_configured" ? "available" : hfRuntime.status;
@@ -2685,7 +2723,7 @@ async function detectProviderStatus() {
       label: "Google Gemini (Server SDK)",
       configured: Boolean(geminiKey),
       status: geminiStatus,
-      model: "gemini-4-hydrogen / gemini-embedding-2",
+      model: `${currentGeminiModel} / gemini-embedding-2`,
       endpointConfigured: true,
       credentialConfigured: Boolean(geminiKey),
       streamingSupported: true,
@@ -2740,7 +2778,7 @@ async function detectProviderStatus() {
   let providerReason = "No external LLM inference credential or local Ollama service is active. Local neural retrieval, dual indexing, inspection, and IR benchmarks remain operational.";
   if ((preferred === "gemini" || preferred === "auto") && geminiKey) {
     activeLlmProvider = "gemini";
-    activeLlmModel = "gemini-4-hydrogen";
+    activeLlmModel = currentGeminiModel;
     generationStatus = geminiStatus;
     if (preferredEmbed === "local-minilm" || geminiStatus === "rate_limited" || geminiStatus === "auth_failure") {
       activeEmbeddingEngine = defaultLocalEmbedEngine;
@@ -2750,9 +2788,9 @@ async function detectProviderStatus() {
       activeEmbeddingProvider = "gemini";
     }
     if (preferredReranker === "gemini" && !hfRerankModel) {
-      activeRerankerEngine = "gemini-4-hydrogen-joint-scorer";
+      activeRerankerEngine = `${currentGeminiModel}-joint-scorer`;
     }
-    providerReason = geminiStatus === "rate_limited" ? "Gemini quota cooldown active; retrieved evidence and local neural retrieval/reranking remain available." : "Active server-side Gemini SDK for grounded streaming generation, with isolated dense embeddings and neural cross-encoder reranking.";
+    providerReason = geminiStatus === "rate_limited" && currentGeminiModel === "gemini-4-hydrogen" ? "Gemini quota cooldown active; retrieved evidence and local neural retrieval/reranking remain available." : `Active server-side Gemini SDK (${activeLlmModel}) for grounded streaming generation, with isolated dense embeddings and neural cross-encoder reranking.`;
   } else if ((preferred === "ollama" || preferred === "auto") && ollamaCheck.reachable) {
     activeLlmProvider = "ollama";
     activeLlmModel = ollamaModel;
@@ -3076,10 +3114,11 @@ Passage: ${sanitizeEvidencePassage(c.chunk.content).slice(0, 900)}`
           ).join("\n\n---\n\n");
           const rerankAbort = new AbortController();
           const rerankTimer = setTimeout(() => rerankAbort.abort(), getRerankTimeoutMs());
+          const rerankModel = activeWorkingGeminiModel || "gemini-3.5-flash-lite";
           let response;
           try {
             response = await ai.models.generateContent({
-              model: "gemini-4-hydrogen",
+              model: rerankModel,
               contents: `Query: "${query}"
 
 Score each candidate passage from 0.0 to 1.0 for direct factual relevance to answering the query.
@@ -3126,7 +3165,7 @@ ${passagesText}`,
               if (sb !== sa) return sb - sa;
               return b.rrfScore - a.rrfScore;
             });
-            const engine2 = "gemini-4-hydrogen-joint-scorer";
+            const engine2 = `${rerankModel}-joint-scorer`;
             return {
               reranked: rescored2.slice(0, topN).map((c, idx) => ({ ...c, finalRank: idx + 1 })),
               engineUsed: engine2,
@@ -3225,54 +3264,61 @@ async function generateGroundedAnswerWithProvider(params) {
         errorCategory: "not_configured"
       };
     }
+    const candidateModels = [
+      activeWorkingGeminiModel,
+      process.env.GEMINI_MODEL?.trim(),
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen"
+    ].filter((m) => Boolean(m)).filter((m, i, arr) => arr.indexOf(m) === i);
     let lastErr;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), getRequestTimeoutMs());
-      try {
-        const response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: userPrompt,
-          config: {
-            systemInstruction: GROUNDED_SYSTEM_PROMPT,
-            abortSignal: controller.signal
+    for (const modelName of candidateModels) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), getRequestTimeoutMs());
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: userPrompt,
+            config: {
+              systemInstruction: GROUNDED_SYSTEM_PROMPT,
+              abortSignal: controller.signal
+            }
+          });
+          clearTimeout(timer);
+          const text = (response.text ?? "").trim();
+          if (!text) {
+            throw new Error("Model returned an empty response.");
           }
-        });
-        clearTimeout(timer);
-        const text = (response.text ?? "").trim();
-        if (!text) {
-          throw new Error("Model returned an empty response.");
+          activeWorkingGeminiModel = modelName;
+          markProviderSuccess("gemini");
+          return {
+            available: true,
+            providerLabel: `gemini:${modelName}`,
+            answer: text
+          };
+        } catch (err) {
+          clearTimeout(timer);
+          lastErr = err;
+          const classified2 = classifyProviderError(err);
+          if (classified2.category === "rate_limited" || classified2.category === "quota_exhausted") {
+            break;
+          }
+          if (attempt < 2 && classified2.retryable) {
+            await sleepWithJitter(1e3 * Math.pow(2, attempt), classified2.retryAfterMs);
+            continue;
+          }
+          break;
         }
-        markProviderSuccess("gemini");
-        return {
-          available: true,
-          providerLabel: "gemini:gemini-4-hydrogen",
-          answer: text
-        };
-      } catch (err) {
-        clearTimeout(timer);
-        lastErr = err;
-        const classified = classifyProviderError(err);
-        if (attempt < 3 && classified.retryable) {
-          await sleepWithJitter(1200 * Math.pow(2, attempt), classified.retryAfterMs);
-          continue;
-        }
-        markProviderFailure("gemini", classified);
-        return {
-          available: false,
-          providerLabel: "gemini:gemini-4-hydrogen",
-          answer: "",
-          error: `${GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED} (Gemini: ${formatProviderErrorMessage(lastErr)})`,
-          errorCategory: classified.category
-        };
       }
     }
+    const classified = classifyProviderError(lastErr);
+    markProviderFailure("gemini", classified);
     return {
       available: false,
-      providerLabel: "gemini:gemini-4-hydrogen",
+      providerLabel: `gemini:${activeWorkingGeminiModel}`,
       answer: "",
       error: `${GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED} (Gemini: ${formatProviderErrorMessage(lastErr)})`,
-      errorCategory: classifyProviderError(lastErr).category
+      errorCategory: classified.category
     };
   }
   if (providerStatus.activeLlmProvider === "ollama") {
@@ -3433,105 +3479,112 @@ async function streamGroundedAnswerWithProvider(params) {
         errorCategory: "not_configured"
       };
     }
+    const candidateModels = [
+      activeWorkingGeminiModel,
+      process.env.GEMINI_MODEL?.trim(),
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen"
+    ].filter((m) => Boolean(m)).filter((m, i, arr) => arr.indexOf(m) === i);
     let lastErr;
     const inactivityMs = getStreamInactivityMs();
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (signal?.aborted) {
-        return {
-          available: true,
-          providerLabel: "gemini:gemini-4-hydrogen",
-          answer: "",
-          error: "Generation cancelled by user."
-        };
-      }
-      const attemptController = new AbortController();
-      const onUserAbort = () => attemptController.abort();
-      signal?.addEventListener("abort", onUserAbort, { once: true });
-      let inactivityTimer = setTimeout(() => attemptController.abort(), inactivityMs);
-      const resetInactivityTimer = () => {
-        clearTimeout(inactivityTimer);
-        inactivityTimer = setTimeout(() => attemptController.abort(), inactivityMs);
-      };
-      try {
-        let fullText = "";
-        if (attempt < 3) {
-          const stream = await ai.models.generateContentStream({
-            model: "gemini-4-hydrogen",
-            contents: userPrompt,
-            config: {
-              systemInstruction: GROUNDED_SYSTEM_PROMPT,
-              abortSignal: attemptController.signal
-            }
-          });
-          for await (const chunk of stream) {
-            resetInactivityTimer();
-            if (signal?.aborted) break;
-            const delta = chunk.text ?? "";
-            if (delta) {
-              fullText += delta;
-              onToken(delta);
-            }
-          }
-        } else {
-          const unary = await ai.models.generateContent({
-            model: "gemini-4-hydrogen",
-            contents: userPrompt,
-            config: {
-              systemInstruction: GROUNDED_SYSTEM_PROMPT,
-              abortSignal: attemptController.signal
-            }
-          });
-          fullText = unary.text ?? "";
-          if (fullText.trim() && !signal?.aborted) {
-            onToken(fullText);
-          }
-        }
-        clearTimeout(inactivityTimer);
-        signal?.removeEventListener("abort", onUserAbort);
-        const trimmed = fullText.trim();
-        if (!trimmed && !signal?.aborted) {
-          throw new Error("Model stream completed with empty text.");
-        }
-        markProviderSuccess("gemini");
-        return {
-          available: true,
-          providerLabel: "gemini:gemini-4-hydrogen",
-          answer: trimmed
-        };
-      } catch (err) {
-        clearTimeout(inactivityTimer);
-        signal?.removeEventListener("abort", onUserAbort);
+    for (const modelName of candidateModels) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         if (signal?.aborted) {
           return {
             available: true,
-            providerLabel: "gemini:gemini-4-hydrogen",
+            providerLabel: `gemini:${modelName}`,
             answer: "",
-            error: "Generation cancelled."
+            error: "Generation cancelled by user."
           };
         }
-        lastErr = err;
-        const classified = classifyProviderError(err);
-        const isTimedOut = attemptController.signal.aborted && !signal?.aborted;
-        if (attempt < 3 && (isTimedOut || classified.retryable)) {
-          await sleepWithJitter(1200 * Math.pow(2, attempt), classified.retryAfterMs);
-          continue;
-        }
-        markProviderFailure("gemini", classified);
-        return {
-          available: false,
-          providerLabel: "gemini:gemini-4-hydrogen",
-          answer: "",
-          error: `${GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED} (Gemini: ${formatProviderErrorMessage(lastErr)})`,
-          errorCategory: classified.category
+        const attemptController = new AbortController();
+        const onUserAbort = () => attemptController.abort();
+        signal?.addEventListener("abort", onUserAbort, { once: true });
+        let inactivityTimer = setTimeout(() => attemptController.abort(), inactivityMs);
+        const resetInactivityTimer = () => {
+          clearTimeout(inactivityTimer);
+          inactivityTimer = setTimeout(() => attemptController.abort(), inactivityMs);
         };
+        try {
+          let fullText = "";
+          if (attempt < 2) {
+            const stream = await ai.models.generateContentStream({
+              model: modelName,
+              contents: userPrompt,
+              config: {
+                systemInstruction: GROUNDED_SYSTEM_PROMPT,
+                abortSignal: attemptController.signal
+              }
+            });
+            for await (const chunk of stream) {
+              resetInactivityTimer();
+              if (signal?.aborted) break;
+              const delta = chunk.text ?? "";
+              if (delta) {
+                fullText += delta;
+                onToken(delta);
+              }
+            }
+          } else {
+            const unary = await ai.models.generateContent({
+              model: modelName,
+              contents: userPrompt,
+              config: {
+                systemInstruction: GROUNDED_SYSTEM_PROMPT,
+                abortSignal: attemptController.signal
+              }
+            });
+            fullText = unary.text ?? "";
+            if (fullText.trim() && !signal?.aborted) {
+              onToken(fullText);
+            }
+          }
+          clearTimeout(inactivityTimer);
+          signal?.removeEventListener("abort", onUserAbort);
+          const trimmed = fullText.trim();
+          if (!trimmed && !signal?.aborted) {
+            throw new Error("Model stream completed with empty text.");
+          }
+          activeWorkingGeminiModel = modelName;
+          markProviderSuccess("gemini");
+          return {
+            available: true,
+            providerLabel: `gemini:${modelName}`,
+            answer: trimmed
+          };
+        } catch (err) {
+          clearTimeout(inactivityTimer);
+          signal?.removeEventListener("abort", onUserAbort);
+          if (signal?.aborted) {
+            return {
+              available: true,
+              providerLabel: `gemini:${modelName}`,
+              answer: "",
+              error: "Generation cancelled."
+            };
+          }
+          lastErr = err;
+          const classified2 = classifyProviderError(err);
+          if (classified2.category === "rate_limited" || classified2.category === "quota_exhausted") {
+            break;
+          }
+          const isTimedOut = attemptController.signal.aborted && !signal?.aborted;
+          if (attempt < 2 && (isTimedOut || classified2.retryable)) {
+            await sleepWithJitter(1e3 * Math.pow(2, attempt), classified2.retryAfterMs);
+            continue;
+          }
+          break;
+        }
       }
     }
+    const classified = classifyProviderError(lastErr);
+    markProviderFailure("gemini", classified);
     return {
       available: false,
-      providerLabel: "gemini:gemini-4-hydrogen",
+      providerLabel: `gemini:${activeWorkingGeminiModel}`,
       answer: "",
       error: `${GENERATION_UNAVAILABLE_EVIDENCE_PRESERVED} (Gemini: ${formatProviderErrorMessage(lastErr)})`,
-      errorCategory: classifyProviderError(lastErr).category
+      errorCategory: classified.category
     };
   }
   if (providerStatus.activeLlmProvider === "ollama") {
@@ -3651,74 +3704,87 @@ Task:
 1. Decompose the Generated Answer into atomic factual claims (exclude pure transition text or uncertainty disclaimers).
 2. For each claim, list the citedIds explicitly referenced (e.g. ["S1"]), list the supportingEvidenceIds that actually substantiate it, assign verdict ("supported" | "partially_supported" | "unsupported" | "contradicted"), and give a short rationale.
 3. Identify any critical facts from the Question+Evidence omitted from the answer (missingFacts) and rate answerCompleteness from 0.0 to 1.0.`;
-  if (useProvider === "gemini" && !isProviderInHardCooldown("gemini").blocked) {
+  if (useProvider === "gemini") {
     const ai = getGeminiClient();
-    const judgeModel = process.env.JUDGE_MODEL?.trim() || "gemini-4-hydrogen";
+    const candidateJudgeModels = [
+      process.env.JUDGE_MODEL?.trim(),
+      activeWorkingGeminiModel,
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen"
+    ].filter((m) => Boolean(m)).filter((m, i, arr) => arr.indexOf(m) === i);
     if (ai) {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), getRequestTimeoutMs());
-        try {
-          const response = await ai.models.generateContent({
-            model: judgeModel,
-            contents: judgePrompt,
-            config: {
-              systemInstruction: "You are an impartial claim-level faithfulness judge. Return strict JSON. Flag any number, entity, date, or assertion not directly supported by the supplied evidence.",
-              responseMimeType: "application/json",
-              abortSignal: controller.signal,
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  claims: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        claimText: { type: Type.STRING },
-                        citedIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                        supportingEvidenceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                        verdict: {
-                          type: Type.STRING,
-                          enum: ["supported", "partially_supported", "unsupported", "contradicted"]
+      let lastErr;
+      for (const judgeModel of candidateJudgeModels) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), getRequestTimeoutMs());
+          try {
+            const response = await ai.models.generateContent({
+              model: judgeModel,
+              contents: judgePrompt,
+              config: {
+                systemInstruction: "You are an impartial claim-level faithfulness judge. Return strict JSON. Flag any number, entity, date, or assertion not directly supported by the supplied evidence.",
+                responseMimeType: "application/json",
+                abortSignal: controller.signal,
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    claims: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          claimText: { type: Type.STRING },
+                          citedIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                          supportingEvidenceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                          verdict: {
+                            type: Type.STRING,
+                            enum: ["supported", "partially_supported", "unsupported", "contradicted"]
+                          },
+                          rationale: { type: Type.STRING }
                         },
-                        rationale: { type: Type.STRING }
-                      },
-                      required: ["claimText", "citedIds", "supportingEvidenceIds", "verdict", "rationale"]
-                    }
+                        required: ["claimText", "citedIds", "supportingEvidenceIds", "verdict", "rationale"]
+                      }
+                    },
+                    answerCompleteness: { type: Type.NUMBER },
+                    missingFacts: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    rationale: { type: Type.STRING }
                   },
-                  answerCompleteness: { type: Type.NUMBER },
-                  missingFacts: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  rationale: { type: Type.STRING }
-                },
-                required: ["claims", "answerCompleteness", "missingFacts", "rationale"]
+                  required: ["claims", "answerCompleteness", "missingFacts", "rationale"]
+                }
               }
+            });
+            clearTimeout(timer);
+            markProviderSuccess("gemini");
+            const parsed = JSON.parse(response.text ?? "{}");
+            return computeFaithfulnessMetricsFromJudge({
+              answer: params.answer,
+              sources: params.sources,
+              rawJudge: parsed,
+              judgeProvider: "gemini",
+              judgeModel,
+              generationProviderLabel: params.generationProviderLabel,
+              expectedAbstention: params.expectedAbstention
+            });
+          } catch (err) {
+            clearTimeout(timer);
+            lastErr = err;
+            const classified2 = classifyProviderError(err);
+            if (classified2.category === "rate_limited" || classified2.category === "quota_exhausted") {
+              break;
             }
-          });
-          clearTimeout(timer);
-          markProviderSuccess("gemini");
-          const parsed = JSON.parse(response.text ?? "{}");
-          return computeFaithfulnessMetricsFromJudge({
-            answer: params.answer,
-            sources: params.sources,
-            rawJudge: parsed,
-            judgeProvider: "gemini",
-            judgeModel,
-            generationProviderLabel: params.generationProviderLabel,
-            expectedAbstention: params.expectedAbstention
-          });
-        } catch (err) {
-          clearTimeout(timer);
-          const classified = classifyProviderError(err);
-          if (attempt < 2 && classified.retryable) {
-            await sleepWithJitter(1200 * Math.pow(2, attempt), classified.retryAfterMs);
-            continue;
+            if (attempt < 1 && classified2.retryable) {
+              await sleepWithJitter(1e3 * Math.pow(2, attempt), classified2.retryAfterMs);
+              continue;
+            }
+            break;
           }
-          markProviderFailure("gemini", classified);
-          return buildUnavailableFaithfulnessResult(
-            `Semantic faithfulness evaluation unavailable (${classified.sanitizedMessage}).`
-          );
         }
       }
+      const classified = classifyProviderError(lastErr);
+      return buildUnavailableFaithfulnessResult(
+        `Semantic faithfulness evaluation unavailable (${classified.sanitizedMessage}).`
+      );
     }
   }
   if (useProvider === "ollama") {

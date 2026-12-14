@@ -191,7 +191,18 @@ export function OverviewView({
               <dl className="mb-0 d-flex flex-column gap-2" style={{ fontSize: '0.78rem' }}>
                 <div className="d-flex justify-content-between gap-2">
                   <dt style={{ color: 'var(--rc-text-muted)', fontWeight: 500 }}>LLM</dt>
-                  <dd className="mb-0 font-mono text-truncate">{status.generationAvailable ? status.activeLlmModel : 'Unavailable'}</dd>
+                  <dd className="mb-0 font-mono text-truncate">
+                    {status.generationAvailable ? (
+                      status.activeLlmModel
+                    ) : (
+                      <span
+                        title="LLM generation is unconfigured or in rate-limit cooldown. Set GEMINI_API_KEY in hosting environment variables to enable synthesis."
+                        style={{ color: 'var(--rc-amber)', cursor: 'help' }}
+                      >
+                        Unavailable
+                      </span>
+                    )}
+                  </dd>
                 </div>
                 <div className="d-flex justify-content-between gap-2">
                   <dt style={{ color: 'var(--rc-text-muted)', fontWeight: 500 }}>Embeddings</dt>
