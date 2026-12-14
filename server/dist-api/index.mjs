@@ -6443,14 +6443,14 @@ function buildEmptyCorpusResponse(mode, provider, ws, totalStart) {
   };
 }
 var ANAPHORIC_FOLLOWUP_RE = /\b(it|its|that|this|they|them|their|those|these|same|above|previous|former|latter|instead|else|otherwise)\b/i;
-var ELLIPTICAL_PREFIX_RE = /^(and|or|also|what about|how about|why|when|where|which)\b/i;
+var ELLIPTICAL_CONTINUATION_RE = /^(and|or|also|what about|how about)\b/i;
 function buildContextualRetrievalQuery(question, history) {
   const lastQuestion = history?.slice(-1)[0]?.question?.trim();
   if (!lastQuestion) return question;
   const trimmed = question.trim();
   const words = trimmed.split(/\s+/).filter(Boolean);
   const hasAnaphora = ANAPHORIC_FOLLOWUP_RE.test(trimmed);
-  const isEllipticalFollowUp = words.length <= 3 && (words.length <= 2 || ELLIPTICAL_PREFIX_RE.test(trimmed));
+  const isEllipticalFollowUp = words.length <= 2 || words.length <= 6 && ELLIPTICAL_CONTINUATION_RE.test(trimmed);
   return hasAnaphora || isEllipticalFollowUp ? `${trimmed} ${lastQuestion}` : question;
 }
 async function askDocuments(params) {

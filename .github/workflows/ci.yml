@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   verify-and-build:
     runs-on: ubuntu-latest
@@ -33,29 +36,42 @@ jobs:
 
       - name: Secret pattern scan
         run: |
-          if grep -rnE "(AIza[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{16,})" src server server.ts .env.example; then
+          if grep -rnE "(AIza[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{16,})" src server api server.ts .env.example; then
             echo "Potential hardcoded credential detected!"
             exit 1
           fi
 
       - name: Dependency vulnerability audit
-        run: npm audit --audit-level=high || true
+        run: npm audit --audit-level=high
 
-      - name: Build production frontend
+      - name: Build production frontend and serverless API bundle
         run: npm run build
 
       - name: Smoke test production Express server & graceful shutdown
         run: |
-          PORT=3100 NODE_ENV=production LOCAL_MODELS_DISABLED=true npx tsx server.ts &
+          PORT=3100 NODE_ENV=production LOCAL_MODELS_DISABLED=true node server.ts &
           SERVER_PID=$!
+          READY=0
           for i in $(seq 1 20); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Production server exited prematurely."
+              exit 1
+            fi
             if curl -sf http://127.0.0.1:3100/api/health/live > /dev/null; then
+              READY=1
               break
             fi
             sleep 1
           done
+          if [ "$READY" -ne 1 ]; then
+            echo "Server failed to become live within 20s."
+            kill -TERM "$SERVER_PID" || true
+            exit 1
+          fi
           curl -sf http://127.0.0.1:3100/api/health/ready
-          kill -SIGTERM "$SERVER_PID"
+          echo ""
+          ./node_modules/.bin/tsx test-artifacts/scripts/smoke-deploy.ts http://127.0.0.1:3100
+          kill -TERM "$SERVER_PID"
           wait "$SERVER_PID"
 
       - name: Build container image

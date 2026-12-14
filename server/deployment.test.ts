@@ -432,3 +432,37 @@ test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir stor
   }
 });
 
+test('CI/Docker lockfile and workflow configurations are valid and synchronized', () => {
+  const pkgPath = path.resolve(process.cwd(), 'package.json');
+  const lockPath = path.resolve(process.cwd(), 'package-lock.json');
+  const ciPath = path.resolve(process.cwd(), '.github', 'workflows', 'ci.yml');
+  const dockerfilePath = path.resolve(process.cwd(), 'Dockerfile');
+
+  assert.ok(fs.existsSync(lockPath), 'package-lock.json must exist for actions/setup-node cache: npm and npm ci');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8')) as {
+    lockfileVersion?: number;
+    packages?: Record<string, { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>;
+  };
+  assert.ok((lock.lockfileVersion ?? 0) >= 2, 'Expected npm lockfileVersion >= 2');
+  const rootLock = lock.packages?.[''];
+  assert.ok(rootLock, 'package-lock.json must contain root package entry');
+  assert.deepEqual(rootLock.dependencies ?? {}, pkg.dependencies ?? {});
+  assert.deepEqual(rootLock.devDependencies ?? {}, pkg.devDependencies ?? {});
+
+  const ciYml = fs.readFileSync(ciPath, 'utf-8');
+  assert.match(ciYml, /cache:\s*["']npm["']/);
+  assert.match(ciYml, /npm ci/);
+  assert.match(ciYml, /kill -TERM/);
+  assert.doesNotMatch(ciYml, /kill -SIGTERM/);
+
+  const dockerfile = fs.readFileSync(dockerfilePath, 'utf-8');
+  assert.match(dockerfile, /package-lock\.json/);
+  assert.match(dockerfile, /RUN npm ci/);
+  assert.match(dockerfile, /CMD \["node", "server\.ts"\]/);
+});
+
+
