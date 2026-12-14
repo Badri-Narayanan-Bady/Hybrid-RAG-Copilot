@@ -223,16 +223,32 @@ test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir stor
   assert.equal(normalizeVercelRequestUrl('/api/health/ready'), '/api/health/ready');
 
   const vercelJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf-8')) as {
+    buildCommand?: string;
+    outputDirectory?: string;
     rewrites?: Array<{ source: string; destination: string }>;
-    functions?: Record<string, { excludeFiles?: string; includeFiles?: string }>;
+    functions?: Record<
+      string,
+      { excludeFiles?: string; includeFiles?: string; maxDuration?: number; memory?: number }
+    >;
   };
-  assert.ok(vercelJson.functions?.['api/index.js'], 'vercel.json must configure api/index.js');
+  const fnCfg = vercelJson.functions?.['api/index.js'];
+  assert.ok(fnCfg, 'vercel.json must configure api/index.js');
   assert.ok(fs.existsSync(path.resolve(process.cwd(), 'api', 'index.js')), 'api/index.js must exist in source');
+  assert.ok((vercelJson.buildCommand?.length ?? 0) <= 256, 'buildCommand <= 256 chars');
+  assert.ok((vercelJson.outputDirectory?.length ?? 0) <= 256, 'outputDirectory <= 256 chars');
+  assert.ok((fnCfg.excludeFiles?.length ?? 0) <= 256, `excludeFiles must be <= 256 chars (got ${fnCfg.excludeFiles?.length})`);
+  assert.ok((fnCfg.includeFiles?.length ?? 0) <= 256, `includeFiles must be <= 256 chars (got ${fnCfg.includeFiles?.length})`);
+  assert.ok((fnCfg.maxDuration ?? 0) >= 1 && (fnCfg.maxDuration ?? 0) <= 3600);
+  assert.ok((fnCfg.memory ?? 0) >= 128 && (fnCfg.memory ?? 0) <= 10240);
   assert.ok(
     vercelJson.rewrites?.some(
       (r) => r.source === '/api/(.*)' && r.destination === '/api/index?__vercel_path=$1'
     ),
     'vercel.json must rewrite /api/(.*) to /api/index?__vercel_path=$1'
+  );
+  assert.ok(
+    vercelJson.rewrites?.some((r) => r.source === '/((?!api|assets/).*)' && r.destination === '/index.html'),
+    'vercel.json must configure SPA fallback rewrite'
   );
 
   const savedEnv = {
@@ -327,7 +343,42 @@ test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir stor
     const badTokenBody = (await badTokenRes.json()) as { code: string };
     assert.equal(badTokenBody.code, 'STALE_WORKSPACE_TOKEN');
 
-    // 5. Rewritten SSE streaming endpoint works cleanly
+    // 5. Multipart document upload, retrieval inspect, SSE stream, and backup export all succeed cleanly
+    const form = new FormData();
+    form.append(
+      'files',
+      new Blob(['# Vercel Smoke Policy\n\n## Retention\n\nAudit records must be retained for 90 days.\n'], {
+        type: 'text/markdown',
+      }),
+      'vercel_smoke_policy.md'
+    );
+    const uploadRes = await fetch(`${baseUrl}/api/index?__vercel_path=documents/upload`, {
+      method: 'POST',
+      headers: {
+        'x-workspace-id': wsId,
+        'x-workspace-token': bootBody.workspaceToken,
+      },
+      body: form,
+    });
+    assert.equal(uploadRes.status, 200);
+    const uploadBody = (await uploadRes.json()) as {
+      documents: Array<{ documentName: string }>;
+    };
+    assert.ok(uploadBody.documents.some((d) => d.documentName === 'vercel_smoke_policy.md'));
+
+    const inspectRes = await fetch(`${baseUrl}/api/index?__vercel_path=inspect`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-workspace-id': wsId,
+        'x-workspace-token': bootBody.workspaceToken,
+      },
+      body: JSON.stringify({ query: 'How long are audit records retained?' }),
+    });
+    assert.equal(inspectRes.status, 200);
+    const inspectBody = (await inspectRes.json()) as { rerankedResults: unknown[] };
+    assert.ok(inspectBody.rerankedResults.length > 0);
+
     const streamRes = await fetch(`${baseUrl}/api/index?__vercel_path=ask/stream`, {
       method: 'POST',
       headers: {
@@ -345,6 +396,18 @@ test('Vercel serverless handler normalizes rewritten /api URLs, uses tmpdir stor
     const sseText = await streamRes.text();
     assert.match(sseText, /"type":"evidence"/);
     assert.match(sseText, /"type":"complete"/);
+
+    const backupRes = await fetch(`${baseUrl}/api/index?__vercel_path=workspaces/backup`, {
+      method: 'POST',
+      headers: {
+        'x-workspace-id': wsId,
+        'x-workspace-token': bootBody.workspaceToken,
+      },
+    });
+    assert.equal(backupRes.status, 200);
+    const backupBody = (await backupRes.json()) as { bundleSha256: string; documents: unknown[] };
+    assert.ok(backupBody.bundleSha256);
+    assert.ok(backupBody.documents.length >= 4);
 
     // 6. Unknown rewritten /api route returns structured JSON 404
     const notFoundRes = await fetch(`${baseUrl}/api/index?__vercel_path=does/not/exist`);

@@ -29,15 +29,18 @@ async function loadTransformersModule(): Promise<TransformersModule> {
     throw new Error('Local Hugging Face ONNX models are disabled in this runtime.');
   }
   if (!transformersModulePromise) {
-    transformersModulePromise = import('@huggingface/transformers').then((mod) => {
-      const cacheDir = process.env.HF_LOCAL_CACHE_DIR?.trim();
-      if (cacheDir) {
-        mod.env.cacheDir = path.resolve(cacheDir);
-      } else if (isServerlessRuntime()) {
-        mod.env.cacheDir = path.join(os.tmpdir(), 'hf-cache');
+    const pkgName = ['@huggingface', 'transformers'].join('/');
+    transformersModulePromise = (import(/* @vite-ignore */ pkgName) as Promise<TransformersModule>).then(
+      (mod) => {
+        const cacheDir = process.env.HF_LOCAL_CACHE_DIR?.trim();
+        if (cacheDir) {
+          mod.env.cacheDir = path.resolve(cacheDir);
+        } else if (isServerlessRuntime()) {
+          mod.env.cacheDir = path.join(os.tmpdir(), 'hf-cache');
+        }
+        return mod;
       }
-      return mod;
-    });
+    );
   }
   return transformersModulePromise;
 }
